@@ -1,4 +1,4 @@
-name: Build Vivo V27 Guest (Camera + Venus ICD Prep)
+name: Build Vivo V27 Guest (Camera + Venus ICD)
 on:
   workflow_dispatch:
 
@@ -8,7 +8,7 @@ permissions:
 jobs:
   build-v27-guest:
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,22 +25,23 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
 
-      - name: Build H9ISP.mediacapture (Camera guest plugin)
+      - name: Install Meson, Ninja & Python deps
         run: |
           set -euo pipefail
-          bash userland/camera/build.sh "$PWD/out/v27-camera"
-          ls -la "$PWD/out/v27-camera"
+          brew install ninja uv
+          uv venv --python 3.12 "$RUNNER_TEMP/py"
+          uv pip install --python "$RUNNER_TEMP/py/bin/python" meson mako pyyaml packaging
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
 
-      - name: Fetch mesa-droidvm & inspect Venus (virtio) Vulkan driver
-        run: |
-          set -euo pipefail
-          scripts/setup/get-references.sh mesa-droidvm
-          ls -la external/mesa-droidvm/src/virtio/vulkan/
-          head -n 80 external/mesa-droidvm/src/virtio/vulkan/meson.build
+      - name: Fetch mesa-droidvm
+        run: scripts/setup/get-references.sh mesa-droidvm
 
-      - name: Upload Vivo V27 Camera guest artifact
+      - name: Build libvulkan_virtio.dylib (Mesa Venus ICD for iOS)
+        run: bash tools/v27/build-venus-icd.sh
+
+      - name: Upload Vivo V27 Venus ICD artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vivo-v27-camera-guest
-          path: out/v27-camera/
+          name: vivo-v27-venus-icd
+          path: out/v27-venus/libvulkan_virtio.dylib
           retention-days: 14

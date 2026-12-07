@@ -32,6 +32,12 @@ jobs:
           tools/oneios-tool/target/release/oneios-tool build runtime stage-v27
           ls -lh stage-v27/bin/
 
+      - name: Build mali-vk-probe
+        run: |
+          CC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          "$CC" -O2 -Wall tools/v27/mali-vk-probe.c -ldl -o stage-v27/bin/mali-vk-probe
+          ls -lh stage-v27/bin/mali-vk-probe
+
       - name: Upload Vivo V27 runtime artifact
         uses: actions/upload-artifact@v4
         with:

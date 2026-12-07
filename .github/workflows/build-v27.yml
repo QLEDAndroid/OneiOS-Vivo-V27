@@ -39,7 +39,17 @@ jobs:
           CC="$TC/aarch64-linux-android30-clang"
           AR="$TC/llvm-ar"
           V=external/virglrenderer
-          mkdir -p build-venus/obj stage-v27/lib
+          mkdir -p build-venus/obj build-venus/gen stage-v27/lib
+          echo "=== meson options ==="
+          cat "$V/meson_options.txt" "$V/meson.options" 2>/dev/null | head -n 60 || true
+          echo "=== src/venus/meson.build ==="
+          cat "$V/src/venus/meson.build" 2>/dev/null || true
+          echo "=== python scripts in src/venus ==="
+          find "$V/src/venus" -maxdepth 2 -name "*.py" || true
+          for py in $(find "$V/src/venus" -maxdepth 2 -name "*gen*.py" 2>/dev/null); do
+            echo "Running generator: $py"
+            python3 "$py" --help || true
+          done
           cat > build-venus/venus_config.h <<'EOF'
           #pragma once
           #include "config.h"

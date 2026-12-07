@@ -9,40 +9,17 @@ OUT="build-venus"
 
 mkdir -p "$OUT/obj" "$OUT/gen" stage-v27/lib
 
-# Header-only libdrm (for drm_fourcc.h)
 if [ ! -f /usr/include/libdrm/drm_fourcc.h ]; then
   sudo apt-get update -qq && sudo apt-get install -y -qq libdrm-dev > /dev/null
 fi
 
-# Generate all vkr_*_gen.h headers using virglrenderer's own vkr_device_object.py
-python3 - <<'PY'
-import os, re, subprocess, glob
-
-v = "external/virglrenderer"
-gen_dir = "build-venus/gen"
-py_script = os.path.join(v, "src/venus/vkr_device_object.py")
-
-# Find all #include "vkr_*_gen.h" across src/venus
-needed = set()
-for path in glob.glob(os.path.join(v, "src/venus/*.[ch]")):
-    with open(path, "r", errors="replace") as f:
-        for m in re.finditer(r'#include\s+"(vkr_([a-z0-9_]+)_gen\.h)"', f.read()):
-            needed.add((m.group(1), m.group(2)))
-
-# Read vkr_device_object.py to detect CLI style (-o vs stdout)
-with open(py_script, "r", errors="replace") as f:
-    py_src = f.read()
-
-print("Generating headers:", sorted(x[0] for x in needed))
-for hdr, obj in sorted(needed):
-    out_path = os.path.join(gen_dir, hdr)
-    if "-o" in py_src or "--output" in py_src:
-        subprocess.check_call(["python3", py_script, "-o", out_path, obj])
-    else:
-        data = subprocess.check_output(["python3", py_script, obj])
-        with open(out_path, "wb") as out_f:
-            out_f.write(data)
-PY
+# Generate all vkr_*_gen.h headers from src/venus/vkr_*.json
+for j in "$V"/src/venus/vkr_*.json; do
+  [ -f "$j" ] || continue
+  hdr="$OUT/gen/$(basename "$j" .json)_gen.h"
+  echo "GEN $hdr <- $j"
+  python3 "$V/src/venus/vkr_device_object.py" -o "$hdr" "$j"
+done
 
 cat > "$OUT/venus_config.h" <<'EOF'
 #pragma once
@@ -50,6 +27,9 @@ cat > "$OUT/venus_config.h" <<'EOF'
 #define ENABLE_VENUS 1
 #define ENABLE_VENUS_VALIDATE 0
 #define ENABLE_RENDER_SERVER_WORKER_THREAD 1
+#define ENABLE_MINIGBM_ALLOCATION 0
+#define ENABLE_GBM_ALLOCATION 0
+#define ENABLE_DRM 0
 #ifndef HAVE_PTHREAD_SETAFFINITY
 #define HAVE_PTHREAD_SETAFFINITY 0
 #endif

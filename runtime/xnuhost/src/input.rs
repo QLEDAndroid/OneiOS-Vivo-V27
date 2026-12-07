@@ -212,13 +212,13 @@ fn power_key_pressed() {
 /// advertise INPUT_PROP_DIRECT and multitouch axes too (e.g. HUAWEI Band 11 on the S26 Ultra): evdev event numbers are
 /// not stable across reconnects, so the phone's own direct touchscreen is chosen when it is there.
 pub fn accept_touch(name: Option<&str>, direct: bool, have_touch: bool, native_present: bool) -> bool {
-    direct && !have_touch && (!native_present || name == Some("sec_touchscreen"))
+    direct && !have_touch && (!native_present || matches!(name, Some("sec_touchscreen" | "vivo_ts")))
 }
 
 /// The exclusive grab (a bench+SHM preview, session-mode=takeover) admits only the native sec_touchscreen: it never
 /// falls back to a wearable or a secondary pointer.
 pub fn exclusive_touch_allowed(name: Option<&str>, direct: bool, have_touch: bool) -> bool {
-    direct && !have_touch && name == Some("sec_touchscreen")
+    direct && !have_touch && matches!(name, Some("sec_touchscreen" | "vivo_ts"))
 }
 
 /// The frame's scan time as the guest's counter: the counter now, less the time since the scan.
@@ -569,7 +569,7 @@ static READER: Mutex<Option<Reader>> = Mutex::new(None);
 fn native_touch_present() -> bool {
     (0..32).filter_map(evdev::open).any(|(_, fd)| {
         let fd = fd.as_raw_fd();
-        if evdev::name(fd, 63).unwrap_or_default() != "sec_touchscreen" {
+        if !matches!(evdev::name(fd, 63).unwrap_or_default().as_str(), "sec_touchscreen" | "vivo_ts") {
             return false;
         }
         let (mut abs, mut props) = ([0u8; 8], [0u8; 8]);

@@ -406,6 +406,26 @@ static TABLE: [HostDevice; 10] = [
     // evdev device: "haptics: off: no force-feedback device ..." in issue 73's log; the fork found none either), back to
     // the evdev search if the HAL is not registered (hw-backend-fallback=1: haptics is the row's only treble bridge).
     HostDevice {
+        name: "vivo-v27",
+        label: "Vivo V27 5G (V2231, MT6886 Dimensity 7200)",
+        models: &["V2231"],
+        devices: &["V2231", "PD2269"],
+        socs: &["MT6886"],
+        platforms: &["mt6886"],
+        config: &[
+            "gpu=2d",
+            "display=shm",
+            "panel-fallback=1080x2400@120",
+            "scale=3",
+            "hz=60",
+            "encoder=auto",
+            "hw-backend-haptics=treble",
+            "hw-backend-fallback=1",
+        ],
+        env: NONE,
+        takeover: true,
+    },
+    HostDevice {
         name: "galaxy-a56",
         label: "Galaxy A56 (SM-A566, Exynos 1580)",
         models: &["SM-A566"],

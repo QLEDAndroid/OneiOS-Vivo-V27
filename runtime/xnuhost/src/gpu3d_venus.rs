@@ -511,7 +511,7 @@ impl Gpu3d for VenusRenderer {
     }
 
     fn ctx_create(&self, ctx: u32, capset: u32, name: &[u8]) -> Result<(), Errno> {
-        if capset != CAPSET_VENUS { return Err(libc::EINVAL); }
+        if capset != CAPSET_VENUS { return Err(Errno(libc::EINVAL)); }
         let label = String::from_utf8_lossy(name).into_owned();
         self.state.lock().unwrap().ctxs.insert(ctx, label);
         Ok(())
@@ -522,7 +522,7 @@ impl Gpu3d for VenusRenderer {
     }
 
     fn submit(&self, ctx: u32, _commands: &[u8]) -> Result<(), Errno> {
-        if !self.state.lock().unwrap().ctxs.contains_key(&ctx) { return Err(libc::ENOENT); }
+        if !self.state.lock().unwrap().ctxs.contains_key(&ctx) { return Err(Errno(libc::ENOENT)); }
         Ok(())
     }
 
@@ -543,8 +543,8 @@ impl Gpu3d for VenusRenderer {
 
     fn map_blob(&self, res: u32) -> Result<(u64, u32), Errno> {
         let st = self.state.lock().unwrap();
-        let b = st.blobs.get(&res).ok_or(libc::ENOENT)?;
-        let off = b.pool_off.ok_or(libc::ENOMEM)?;
+        let b = st.blobs.get(&res).ok_or(Errno(libc::ENOENT))?;
+        let off = b.pool_off.ok_or(Errno(libc::ENOMEM))?;
         Ok((self.pool_pa + off, MAP_CACHE_CACHED))
     }
 

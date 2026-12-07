@@ -1327,6 +1327,7 @@ fn main() {
         VERBOSE.store(true, Ordering::Relaxed);
         what = "all";
     }
+    if what == "venus" { if let Err(e) = xnuhost::gpu3d_venus::selftest() { eprintln!("FAIL: {e}"); std::process::exit(1); } std::process::exit(0); }
     if what == "amdgpu" {
         std::process::exit(amdgpu(&args[2..]));
     }

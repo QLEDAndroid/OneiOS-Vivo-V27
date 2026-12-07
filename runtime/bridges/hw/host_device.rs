@@ -414,7 +414,6 @@ static TABLE: [HostDevice; 11] = [
         platforms: &["mt6886"],
         config: &[
             "gpu=2d",
-            "display=shm",
             "panel-fallback=1080x2400@120",
             "scale=3",
             "hz=60",

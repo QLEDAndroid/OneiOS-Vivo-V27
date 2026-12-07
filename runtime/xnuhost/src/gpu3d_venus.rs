@@ -264,7 +264,7 @@ struct VenusCapset {
 struct VkApi {
     _lib: *mut c_void,
     inst: VkInstance,
-    phys: VkPhysicalDevice,
+    _phys: VkPhysicalDevice,
     dev: VkDevice,
     queue: VkQueue,
     queue_family: u32,
@@ -405,7 +405,7 @@ impl VkApi {
         let mut queue: VkQueue = std::ptr::null_mut();
         unsafe { get_queue(dev, queue_family, 0, &mut queue) };
 
-        Ok(Self { _lib: lib, inst, phys, dev, queue, queue_family, gpu_name, api_version: props.api_version, gipa, gdpa })
+        Ok(Self { _lib: lib, inst, _phys: phys, dev, queue, queue_family, gpu_name, api_version: props.api_version, gipa, gdpa })
     }
 }
 

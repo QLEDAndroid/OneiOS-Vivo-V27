@@ -28,13 +28,13 @@ jobs:
           scripts/setup/get-references.sh virglrenderer
           test -f external/virglrenderer/src/venus/vkr_context.c
 
+      - name: Build virglrenderer Venus (Android arm64 static lib)
+        run: bash tools/v27/build-venus-lib.sh
+
       - name: Build Android arm64 runtime
         run: |
           tools/oneios-tool/target/release/oneios-tool build runtime stage-v27
           ls -lh stage-v27/bin/
-
-      - name: Build virglrenderer Venus (Android arm64 static lib)
-        run: bash tools/v27/build-venus-lib.sh
 
       - name: Build dynamic oneios-venus helper
         run: |

@@ -45,3 +45,7 @@ path = "tools/gpuctl.rs"
 [[example]]
 name = "machine-smoke"
 path = "examples/machine_smoke.rs"
+
+[[bin]]
+name = "oneios-venus"
+path = "tools/oneios_venus.rs"

@@ -32,6 +32,13 @@ jobs:
           tools/oneios-tool/target/release/oneios-tool build runtime stage-v27
           ls -lh stage-v27/bin/
 
+      - name: Build dynamic oneios-venus helper
+        run: |
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          cargo build --release --manifest-path runtime/Cargo.toml --target aarch64-linux-android --target-dir target/android-venus -p xnuhost --bin oneios-venus
+          cp target/android-venus/aarch64-linux-android/release/oneios-venus stage-v27/bin/oneios-venus
+          ls -lh stage-v27/bin/oneios-venus
+
       - name: Build mali-vk-probe
         run: |
           CC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"

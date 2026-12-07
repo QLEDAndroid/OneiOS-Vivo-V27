@@ -633,16 +633,15 @@ fn ipc_send(fd: i32, buf: &[u8], pass: Option<i32>) -> Result<(), String> {
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     if let Some(f) = pass {
-        let hdr = std::mem::size_of::<libc::cmsghdr>();
-        let cm = ctl.as_mut_ptr() as *mut libc::cmsghdr;
+        msg.msg_control = ctl.as_mut_ptr() as *mut c_void;
+        msg.msg_controllen = unsafe { libc::CMSG_SPACE(std::mem::size_of::<i32>() as u32) } as _;
         unsafe {
+            let cm = libc::CMSG_FIRSTHDR(&msg);
             (*cm).cmsg_level = libc::SOL_SOCKET;
             (*cm).cmsg_type = libc::SCM_RIGHTS;
-            (*cm).cmsg_len = hdr + std::mem::size_of::<i32>();
-            *((cm as *mut u8).add(hdr) as *mut i32) = f;
+            (*cm).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as _;
+            *(libc::CMSG_DATA(cm) as *mut i32) = f;
         }
-        msg.msg_control = ctl.as_mut_ptr() as *mut c_void;
-        msg.msg_controllen = std::mem::size_of::<libc::cmsghdr>() + std::mem::size_of::<i32>();
     }
     let n = unsafe { libc::sendmsg(fd, &msg, 0) };
     if n < 0 {
@@ -669,6 +668,7 @@ fn ipc_status(rep: &[u8]) -> Result<(), Errno> {
 }
 
 struct IpcBlob {
+    ctx: u32,
     base: u64,
     off: u64,
     size: u64,
@@ -732,16 +732,17 @@ fn conn_create_blob(c: &mut IpcConn, ctx: u32, res: u32, blob_id: u64, size: u64
         return Err(Errno(libc::EIO));
     }
     let cache = if map_info == 2 { MAP_CACHE_UNCACHED } else { MAP_CACHE_CACHED };
-    c.blobs.insert(res, IpcBlob { base: off, off: off + delta, size: map_len, mapped: true, cache });
+    c.blobs.insert(res, IpcBlob { ctx, base: off, off: off + delta, size: map_len, mapped: true, cache });
     Ok(())
 }
 
-fn conn_destroy_blob(c: &mut IpcConn, ctx: u32, res: u32) {
+fn conn_destroy_blob(c: &mut IpcConn, res: u32) {
+    let blob = c.blobs.remove(&res);
+    let ctx = blob.as_ref().map_or(0, |b| b.ctx);
     let mut req = Vec::with_capacity(12);
     req_u32(&mut req, OP_DESTROY_RES);
     req_u32(&mut req, ctx);
     req_u32(&mut req, res);
-    let blob = c.blobs.remove(&res);
     let _ = c.call(&req, None);
     if let Some(b) = blob {
         if b.mapped {
@@ -981,7 +982,7 @@ impl Gpu3d for IpcRenderer {
 
     fn unref(&self, res: u32) {
         let mut c = self.conn.lock().unwrap();
-        conn_destroy_blob(&mut c, 0, res);
+        conn_destroy_blob(&mut c, res);
     }
 
     fn set_retire(&self, retire: Retire) {

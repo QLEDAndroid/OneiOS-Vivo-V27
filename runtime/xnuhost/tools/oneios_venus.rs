@@ -156,17 +156,16 @@ fn send_msg(fd: i32, buf: &[u8], pass: Option<i32>) -> Result<(), String> {
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
-    let hdr = std::mem::size_of::<libc::cmsghdr>();
     if let Some(f) = pass {
-        let cm = ctl.as_mut_ptr() as *mut libc::cmsghdr;
+        msg.msg_control = ctl.as_mut_ptr() as *mut c_void;
+        msg.msg_controllen = unsafe { libc::CMSG_SPACE(std::mem::size_of::<i32>() as u32) } as _;
         unsafe {
+            let cm = libc::CMSG_FIRSTHDR(&msg);
             (*cm).cmsg_level = libc::SOL_SOCKET;
             (*cm).cmsg_type = libc::SCM_RIGHTS;
-            (*cm).cmsg_len = hdr + std::mem::size_of::<i32>();
-            *((cm as *mut u8).add(hdr) as *mut i32) = f;
+            (*cm).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as _;
+            *(libc::CMSG_DATA(cm) as *mut i32) = f;
         }
-        msg.msg_control = ctl.as_mut_ptr() as *mut c_void;
-        msg.msg_controllen = hdr + std::mem::size_of::<i32>();
     }
     let n = unsafe { libc::sendmsg(fd, &msg, 0) };
     if n < 0 {
@@ -244,7 +243,7 @@ fn handle(op: u32, req: &[u8], fds: &[i32]) -> (Vec<u8>, Option<i32>) {
             }
         }
         OP_CREATE_RES => {
-            if req.len() < 36 {
+            if req.len() < 32 {
                 status = libc::EINVAL;
             } else {
                 let mut fd_type: i32 = -1;
@@ -346,7 +345,7 @@ fn serve() -> Result<(), String> {
             break;
         }
         let op = u32_at(&req, 0);
-        let (reply, out_fd) = handle(op, &req, &fds);
+        let (reply, out_fd) = handle(op, &req, fds.as_slice());
         let sent = send_msg(cmd_fd, &reply, out_fd).is_ok();
         if let Some(fd) = out_fd {
             unsafe { libc::close(fd) };

@@ -46,6 +46,10 @@ path = "tools/gpuctl.rs"
 name = "machine-smoke"
 path = "examples/machine_smoke.rs"
 
+[features]
+venus-vkr = []
+
 [[bin]]
 name = "oneios-venus"
 path = "tools/oneios_venus.rs"
+required-features = ["venus-vkr"]

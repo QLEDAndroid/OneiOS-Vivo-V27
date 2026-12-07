@@ -39,7 +39,7 @@ jobs:
       - name: Build dynamic oneios-venus helper
         run: |
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
-          RUSTFLAGS="-L native=$PWD/stage-v27/lib -l static=virglrenderer_venus -l dl -l m" cargo build --release --manifest-path runtime/Cargo.toml --target aarch64-linux-android --target-dir target/android-venus -p xnuhost --bin oneios-venus
+          RUSTFLAGS="-L native=$PWD/stage-v27/lib -C link-arg=-Wl,--allow-multiple-definition -l static=virglrenderer_venus -l dl -l m" cargo build --release --manifest-path runtime/Cargo.toml --target aarch64-linux-android --target-dir target/android-venus -p xnuhost --features venus-vkr --bin oneios-venus
           cp target/android-venus/aarch64-linux-android/release/oneios-venus stage-v27/bin/oneios-venus
           ls -lh stage-v27/bin/oneios-venus
 

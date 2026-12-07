@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'runtime/**'
+      - 'tools/v27/**'
       - '.github/workflows/build-v27.yml'
 
 permissions:
@@ -25,7 +26,7 @@ jobs:
       - name: Fetch virglrenderer
         run: |
           scripts/setup/get-references.sh virglrenderer
-          test -f external/virglrenderer/src/drm/drm2kgsl/drm2kgsl_renderer.c
+          test -f external/virglrenderer/src/venus/vkr_context.c
 
       - name: Build Android arm64 runtime
         run: |
@@ -34,40 +35,37 @@ jobs:
 
       - name: Build virglrenderer Venus (Android arm64 static lib)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq meson ninja-build pkg-config python3-yaml > /dev/null
-          ls -la external/virglrenderer/src/venus/ | head -n 20
-          grep -E "option\('(venus|egl|glx|drm|minigbm|render-server|tests)" external/virglrenderer/meson_options.txt || true
           TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          cat > /tmp/android-arm64.cross <<EOF
-          [binaries]
-          c = '$TC/aarch64-linux-android30-clang'
-          cpp = '$TC/aarch64-linux-android30-clang++'
-          ar = '$TC/llvm-ar'
-          strip = '$TC/llvm-strip'
-          pkgconfig = 'false'
-
-          [host_machine]
-          system = 'android'
-          cpu_family = 'aarch64'
-          cpu = 'armv8-a'
-          endian = 'little'
+          CC="$TC/aarch64-linux-android30-clang"
+          AR="$TC/llvm-ar"
+          V=external/virglrenderer
+          mkdir -p build-venus/obj stage-v27/lib
+          cat > build-venus/venus_config.h <<'EOF'
+          #pragma once
+          #include "config.h"
+          #define ENABLE_VENUS 1
+          #define ENABLE_VENUS_VALIDATE 0
+          #define ENABLE_RENDER_SERVER_WORKER_THREAD 1
           EOF
-          meson setup build-venus external/virglrenderer \
-            --cross-file /tmp/android-arm64.cross \
-            --buildtype=release \
-            -Ddefault_library=static \
-            -Dvenus=true \
-            -Drender-server=false \
-            -Dminigbm_allocation=false \
-            -Dtests=false \
-            -Dfuzzer=false \
-            -Dvalgrind=false \
-            -Dtracing=none
-          ninja -C build-venus src/libvirglrenderer.a
-          mkdir -p stage-v27/lib
-          cp build-venus/src/libvirglrenderer.a stage-v27/lib/libvirglrenderer_venus.a
+          CFLAGS="-O2 -fPIC -D_GNU_SOURCE -imacros build-venus/venus_config.h \
+            -Iruntime/xnuhost/drm2kgsl \
+            -I$V/src -I$V/src/venus -I$V/src/venus/venus-protocol \
+            -I$V/src/mesa -I$V/src/mesa/util -I$V/src/mesa/compat -I$V/src/mesa/pipe \
+            -I$V/src/gallium/include -I$V/src/gallium/auxiliary -I$V/src/gallium/auxiliary/util"
+          SRCS="$V/src/venus/vkr_*.c \
+            $V/src/virgl_context.c $V/src/virgl_resource.c $V/src/virgl_util.c \
+            $V/src/gallium/auxiliary/util/u_hash_table.c \
+            $V/src/mesa/util/hash_table.c $V/src/mesa/util/ralloc.c \
+            $V/src/mesa/util/os_file.c $V/src/mesa/util/anon_file.c \
+            $V/src/mesa/util/u_debug.c $V/src/mesa/util/u_math.c $V/src/mesa/util/u_cpu_detect.c"
+          for f in $SRCS; do
+            o="build-venus/obj/$(basename "$f" .c).o"
+            echo "CC $f"
+            "$CC" $CFLAGS -c "$f" -o "$o"
+          done
+          "$AR" rcs stage-v27/lib/libvirglrenderer_venus.a build-venus/obj/*.o
           ls -lh stage-v27/lib/libvirglrenderer_venus.a
-          "$TC/llvm-nm" --defined-only stage-v27/lib/libvirglrenderer_venus.a | grep -E "vkr_renderer|virgl_renderer_init|virgl_renderer_context_create" | head -n 20
+          "$TC/llvm-nm" --defined-only stage-v27/lib/libvirglrenderer_venus.a | grep -E "vkr_renderer|vkr_context_create" | head -n 20
 
       - name: Build dynamic oneios-venus helper
         run: |
@@ -80,7 +78,6 @@ jobs:
         run: |
           CC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
           "$CC" -O2 -Wall tools/v27/mali-vk-probe.c -ldl -o stage-v27/bin/mali-vk-probe
-          ls -lh stage-v27/bin/mali-vk-probe
 
       - name: Upload Vivo V27 runtime artifact
         uses: actions/upload-artifact@v4

@@ -13,13 +13,9 @@ if [ ! -f /usr/include/libdrm/drm_fourcc.h ]; then
   sudo apt-get update -qq && sudo apt-get install -y -qq libdrm-dev > /dev/null
 fi
 
-# Generate all vkr_*_gen.h headers from src/venus/vkr_*.json
-for j in "$V"/src/venus/vkr_*.json; do
-  [ -f "$j" ] || continue
-  hdr="$OUT/gen/$(basename "$j" .json)_gen.h"
-  echo "GEN $hdr <- $j"
-  python3 "$V/src/venus/vkr_device_object.py" -o "$hdr" "$j"
-done
+# Generate all vkr_*_gen.h headers into $OUT/gen in one shot
+python3 "$V/src/venus/vkr_device_object.py" -o "$OUT/gen" "$V/src/venus/vkr_device_object.json"
+ls -la "$OUT/gen"
 
 cat > "$OUT/venus_config.h" <<'EOF'
 #pragma once

@@ -1,0 +1,40 @@
+name: Build Vivo V27 Runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'runtime/**'
+      - '.github/workflows/build-v27.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-v27-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup NDK, Rust & oneios-tool
+        run: .github/scripts/setup-build.sh
+
+      - name: Fetch virglrenderer
+        run: |
+          scripts/setup/get-references.sh virglrenderer
+          test -f external/virglrenderer/src/drm/drm2kgsl/drm2kgsl_renderer.c
+
+      - name: Build Android arm64 runtime
+        run: |
+          tools/oneios-tool/target/release/oneios-tool build runtime stage-v27
+          ls -lh stage-v27/bin/
+
+      - name: Upload Vivo V27 runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivo-v27-runtime-arm64
+          path: stage-v27/
+          retention-days: 14

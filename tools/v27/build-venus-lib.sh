@@ -29,6 +29,7 @@ cat > "$OUT/config.h" <<'EOF'
 /* Venus feature toggles.  Sources check these via #ifdef, so the disabled
  * ones MUST be left undefined (defining them to 0 still enables the code). */
 #define ENABLE_VENUS 1
+#define VIRGL_RENDERER_UNSTABLE_APIS 1
 #define ENABLE_VENUS_VALIDATE 0
 #define ENABLE_RENDER_SERVER_WORKER_THREAD 1
 #undef  ENABLE_DRM
@@ -82,17 +83,30 @@ cat > "$OUT/config.h" <<'EOF'
 EOF
 
 CFLAGS=(
-  -O2 -fPIC -std=gnu11 -D_GNU_SOURCE
+  -O2 -fPIC -std=gnu11 -D_GNU_SOURCE -DHAVE_CONFIG_H -include "$OUT/config.h"
   -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-deprecated-declarations
   -I"$OUT"
   -I"$OUT/gen"
   -I"$V/src" -I"$V/src/venus" -I"$V/src/venus/venus-protocol"
+  -I"$V/src/drm" -I"$V/src/drm/drm-uapi"
   -I"$V/src/mesa" -I"$V/src/mesa/util" -I"$V/src/mesa/compat" -I"$V/src/mesa/pipe"
   -I"$V/src/gallium/include" -I"$V/src/gallium/auxiliary" -I"$V/src/gallium/auxiliary/util"
   -I/usr/include/libdrm
 )
 
+cat > "$OUT/os_misc_android.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+void os_log_message(const char *message) {
+  if (message) { fputs(message, stderr); fflush(stderr); }
+}
+const char *os_get_option(const char *name) {
+  return name ? getenv(name) : NULL;
+}
+EOF
+
 SRCS=(
+  "$OUT/os_misc_android.c"
   "$V"/src/venus/vkr_*.c
   "$V/src/virgl_context.c"
   "$V/src/virgl_resource.c"

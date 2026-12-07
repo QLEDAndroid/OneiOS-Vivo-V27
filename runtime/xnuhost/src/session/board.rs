@@ -310,11 +310,12 @@ impl Session {
         // addon read here is kept for the GPU's choice and the kernel's sidecar below.
         let node = if config.gpu_node.is_empty() { gpu3d_amdgpu::DEFAULT_NODE } else { config.gpu_node.as_str() };
         let kgsl = std::path::Path::new("/dev/kgsl-3d0").exists();
+        let mali = std::path::Path::new("/dev/mali0").exists();
         let mut addon_read: Option<Option<crate::addon::Addon>> = None;
         let early_2d = gpu3d_amdgpu::early_2d(
             config.gpu == Gpu::Auto,
             kgsl,
-            !kgsl && config.gpu == Gpu::Auto && gpu3d_amdgpu::node_check(&gpu3d_amdgpu::System, node).is_ok(),
+            !kgsl && !mali && config.gpu == Gpu::Auto && gpu3d_amdgpu::node_check(&gpu3d_amdgpu::System, node).is_ok(),
             || {
                 // The image set is opened further down; the runtime's addon is taken only for the set's build.
                 let early_build = ImageSet::load(&config.image).ok().flatten().map(|s| s.build);
@@ -666,7 +667,25 @@ impl Session {
             let sys: std::sync::Arc<dyn gpu3d_amdgpu::Dev> = std::sync::Arc::new(gpu3d_amdgpu::System);
             let build = self.image_set.as_ref().map(|s| s.build.clone());
             let kernel = config.kernel.clone();
-            let choice = gpu3d_amdgpu::choose(
+            let venus_wanted = config.gpu == Gpu::Venus
+                || (config.gpu == Gpu::Auto && !kgsl && mali);
+            if venus_wanted {
+                match gpu3d::venus_open(m.fd, m.fd_phys, m.head + m.size, pool, phys + window, pool_bytes, gpu_log) {
+                    Ok(g) => {
+                        logi!("gpu: Venus: renderer up (Mali-G610 via oneios-venus)");
+                        gpu = Some(g);
+                    }
+                    Err(why) if config.gpu == Gpu::Venus => {
+                        loge!("gpu: no Venus: {}", why);
+                        return Err(BootFailed);
+                    }
+                    Err(why) => logi!("gpu: 2D only: {}", why),
+                }
+            }
+            let choice = if gpu.is_some() {
+                gpu3d_amdgpu::Choice::TwoD(String::new())
+            } else {
+                gpu3d_amdgpu::choose(
                 config.gpu == Gpu::ThreeD,
                 kgsl,
                 if kgsl { Err(String::new()) } else { gpu3d_amdgpu::node_check(&*sys, node) },
@@ -683,7 +702,8 @@ impl Session {
                     found
                 },
                 || gpu3d_amdgpu::selftest::run(sys.clone(), node, gpu_log),
-            );
+                )
+            };
             let fail = |why: String| {
                 if config.gpu == Gpu::ThreeD {
                     loge!("gpu: no 3D: {}", why);
@@ -763,7 +783,11 @@ impl Session {
                         }
                     }
                 }
-                gpu3d_amdgpu::Choice::TwoD(why) | gpu3d_amdgpu::Choice::Refuse(why) => fail(why)?,
+                gpu3d_amdgpu::Choice::TwoD(why) | gpu3d_amdgpu::Choice::Refuse(why) => {
+                    if gpu.is_none() {
+                        fail(why)?;
+                    }
+                }
             }
         }
         let have_3d = gpu.is_some();

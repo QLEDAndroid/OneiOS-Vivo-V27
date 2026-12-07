@@ -146,6 +146,21 @@ pub fn amdgpu_open(
     crate::gpu3d_amdgpu::open(node, ram_fd, ram_phys, ram_size, pool_host, pool_pa, pool_size, log)
 }
 
+/// The Venus IPC renderer: the static xnuhost spawns the dynamic `oneios-venus --serve` (libvirglrenderer_venus.a +
+/// /system/lib64/libvulkan.so) and drives it over socketpairs (gpu3d_venus::open_ipc), so the vkr_* FFI never enters
+/// this static binary. Err(why) when the helper or the renderer cannot start.
+#[allow(clippy::too_many_arguments)]
+pub fn venus_open(
+    ram_fd: RawFd,
+    ram_phys: u64,
+    ram_size: u64,
+    pool_host: *mut u8,
+    pool_pa: u64,
+    pool_size: u64,
+    log: LogFn,
+) -> Result<Box<dyn Gpu3d>, String> {
+    crate::gpu3d_venus::open_ipc(ram_fd, ram_phys, ram_size, pool_host, pool_pa, pool_size, log)
+}
 // ---- guest pages as dma-bufs (/dev/udmabuf)---------------------------------------------------------------------------
 // The kernel caps one udmabuf at size_limit_mb MiB and list_limit runs of pages (64 and 1024 by default, and on the
 // Galaxy S24 Ultra), so a blob becomes as many udmabufs ("chunks") as it needs, in the blob's order: a chunk ends where

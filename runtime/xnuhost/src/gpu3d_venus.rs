@@ -3,11 +3,14 @@
 //! Loads /system/lib64/libvulkan.so via dlopen (no static NEEDED entry) and imports dma-buf fds
 //! via VK_EXT_external_memory_dma_buf + VK_KHR_external_fence_fd.
 
-use crate::gpu3d::{Entry, Errno, Gpu3d, LogFn, Pool, Retire, MAP_CACHE_CACHED};
+use crate::gpu3d::{Entry, Errno, Gpu3d, LogFn, Pool, Retire, MAP_CACHE_CACHED, MAP_CACHE_UNCACHED};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::Mutex;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 pub const CAPSET_VENUS: u32 = 4;
 
@@ -566,6 +569,430 @@ impl Gpu3d for VenusRenderer {
     }
 }
 
+// ---- the IPC renderer: oneios-venus --serve over two SOCK_SEQPACKET socketpairs ------------------------------------
+// Same wire format as tools/oneios_venus.rs: one request per message, one reply, integers little-endian. The vkr_*
+// FFI lives only in that helper, so nothing here links libvirglrenderer_venus.a or libvulkan.so.
+
+const IPC_MAX: usize = 256 << 10;
+const CMSG_INTS: usize = 4;
+
+const OP_GET_CAPSET: u32 = 1;
+const OP_CTX_CREATE: u32 = 2;
+const OP_CTX_DESTROY: u32 = 3;
+const OP_SUBMIT_CMD: u32 = 4;
+const OP_SUBMIT_FENCE: u32 = 5;
+const OP_CREATE_RES: u32 = 6;
+const OP_DESTROY_RES: u32 = 8;
+const OP_SHUTDOWN: u32 = 9;
+
+fn ipc_u32(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+}
+
+fn ipc_u64(b: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+}
+
+fn ipc_recv(fd: i32) -> Result<(Vec<u8>, Option<i32>), String> {
+    let mut buf = vec![0u8; IPC_MAX];
+    let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as *mut c_void, iov_len: buf.len() };
+    let mut ctl = [0u64; CMSG_INTS];
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = ctl.as_mut_ptr() as *mut c_void;
+    msg.msg_controllen = std::mem::size_of_val(&ctl);
+    let n = unsafe { libc::recvmsg(fd, &mut msg, libc::MSG_CMSG_CLOEXEC) };
+    if n < 0 {
+        return Err(format!("recvmsg: {}", std::io::Error::last_os_error()));
+    }
+    if msg.msg_flags & libc::MSG_TRUNC != 0 {
+        return Err("venus ipc: message too large".into());
+    }
+    buf.truncate(n as usize);
+    let mut got = None;
+    unsafe {
+        let mut cm = libc::CMSG_FIRSTHDR(&msg);
+        while !cm.is_null() {
+            if (*cm).cmsg_level == libc::SOL_SOCKET && (*cm).cmsg_type == libc::SCM_RIGHTS {
+                let p = libc::CMSG_DATA(cm) as *const i32;
+                if !p.is_null() {
+                    got = Some(*p);
+                }
+            }
+            cm = libc::CMSG_NXTHDR(&msg, cm);
+        }
+    }
+    Ok((buf, got))
+}
+
+fn ipc_send(fd: i32, buf: &[u8], pass: Option<i32>) -> Result<(), String> {
+    let mut iov = libc::iovec { iov_base: buf.as_ptr() as *mut c_void, iov_len: buf.len() };
+    let mut ctl = [0u64; CMSG_INTS];
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    if let Some(f) = pass {
+        let hdr = std::mem::size_of::<libc::cmsghdr>();
+        let cm = ctl.as_mut_ptr() as *mut libc::cmsghdr;
+        unsafe {
+            (*cm).cmsg_level = libc::SOL_SOCKET;
+            (*cm).cmsg_type = libc::SCM_RIGHTS;
+            (*cm).cmsg_len = hdr + std::mem::size_of::<i32>();
+            *((cm as *mut u8).add(hdr) as *mut i32) = f;
+        }
+        msg.msg_control = ctl.as_mut_ptr() as *mut c_void;
+        msg.msg_controllen = std::mem::size_of::<libc::cmsghdr>() + std::mem::size_of::<i32>();
+    }
+    let n = unsafe { libc::sendmsg(fd, &msg, 0) };
+    if n < 0 {
+        Err(format!("sendmsg: {}", std::io::Error::last_os_error()))
+    } else {
+        Ok(())
+    }
+}
+
+fn req_u32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn req_u64(v: &mut Vec<u8>, x: u64) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn ipc_status(rep: &[u8]) -> Result<(), Errno> {
+    if rep.len() < 4 {
+        return Err(Errno(libc::EIO));
+    }
+    let s = ipc_u32(rep, 0) as i32;
+    if s == 0 { Ok(()) } else { Err(Errno(s)) }
+}
+
+struct IpcBlob {
+    base: u64,
+    off: u64,
+    size: u64,
+    mapped: bool,
+    cache: u32,
+}
+
+struct IpcConn {
+    fd: RawFd,
+    pool: Pool,
+    pool_host: usize,
+    pool_pa: u64,
+    blobs: HashMap<u32, IpcBlob>,
+}
+
+impl IpcConn {
+    fn call(&mut self, req: &[u8], pass: Option<i32>) -> Result<(Vec<u8>, Option<i32>), Errno> {
+        if self.fd < 0 {
+            return Err(Errno(libc::EBADF));
+        }
+        ipc_send(self.fd, req, pass).map_err(|_| Errno(libc::EIO))?;
+        ipc_recv(self.fd).map_err(|_| Errno(libc::EIO))
+    }
+}
+
+fn conn_create_blob(c: &mut IpcConn, ctx: u32, res: u32, blob_id: u64, size: u64, flags: u32) -> Result<(), Errno> {
+    let mut req = Vec::with_capacity(32);
+    req_u32(&mut req, OP_CREATE_RES);
+    req_u32(&mut req, ctx);
+    req_u32(&mut req, res);
+    req_u64(&mut req, blob_id);
+    req_u64(&mut req, size);
+    req_u32(&mut req, flags);
+    let (rep, fd) = c.call(&req, None)?;
+    ipc_status(&rep)?;
+    if rep.len() < 64 || c.pool_host == 0 {
+        return Err(Errno(libc::EIO));
+    }
+    let map_info = ipc_u32(&rep, 8);
+    let fd_offset = ipc_u64(&rep, 12);
+    let alloc_size = ipc_u64(&rep, 20);
+    let Some(fd) = fd else { return Err(Errno(libc::EIO)) };
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    let len = alloc_size.max(size).max(4096);
+    let delta = fd_offset & 0xfff;
+    let map_len = (len + delta).saturating_add(0xfff) & !0xfff;
+    let off = c.pool.alloc(map_len).ok_or(Errno(libc::ENOMEM))?;
+    let dst = (c.pool_host as *mut u8).wrapping_add(off as usize);
+    let p = unsafe {
+        libc::mmap(
+            dst.cast(),
+            map_len as usize,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED | libc::MAP_FIXED,
+            owned.as_raw_fd(),
+            (fd_offset - delta) as libc::off_t,
+        )
+    };
+    if p == libc::MAP_FAILED {
+        c.pool.release(off, map_len);
+        return Err(Errno(libc::EIO));
+    }
+    let cache = if map_info == 2 { MAP_CACHE_UNCACHED } else { MAP_CACHE_CACHED };
+    c.blobs.insert(res, IpcBlob { base: off, off: off + delta, size: map_len, mapped: true, cache });
+    Ok(())
+}
+
+fn conn_destroy_blob(c: &mut IpcConn, ctx: u32, res: u32) {
+    let mut req = Vec::with_capacity(12);
+    req_u32(&mut req, OP_DESTROY_RES);
+    req_u32(&mut req, ctx);
+    req_u32(&mut req, res);
+    let blob = c.blobs.remove(&res);
+    let _ = c.call(&req, None);
+    if let Some(b) = blob {
+        if b.mapped {
+            let addr = (c.pool_host as *mut u8).wrapping_add(b.base as usize);
+            unsafe { libc::munmap(addr.cast(), b.size as usize) };
+        }
+        c.pool.release(b.base, b.size);
+    }
+}
+
+pub struct IpcRenderer {
+    conn: Mutex<IpcConn>,
+    capset: Vec<u8>,
+    log: LogFn,
+    retire: Arc<Mutex<Option<Retire>>>,
+    child: Mutex<Option<Child>>,
+    notify_fd: RawFd,
+    done: AtomicBool,
+}
+
+unsafe impl Send for IpcRenderer {}
+unsafe impl Sync for IpcRenderer {}
+
+impl IpcRenderer {
+    fn teardown(&self) {
+        if self.done.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut c = self.conn.lock().unwrap();
+            if c.fd >= 0 {
+                let req = OP_SHUTDOWN.to_le_bytes();
+                let _ = c.call(&req, None);
+                unsafe { libc::close(c.fd) };
+                c.fd = -1;
+            }
+        }
+        if self.notify_fd >= 0 {
+            unsafe {
+                libc::shutdown(self.notify_fd, libc::SHUT_RDWR);
+                libc::close(self.notify_fd);
+            }
+        }
+        if let Some(mut ch) = self.child.lock().unwrap().take() {
+            let _ = ch.kill();
+            let _ = ch.wait();
+        }
+    }
+}
+
+impl Drop for IpcRenderer {
+    fn drop(&mut self) {
+        self.teardown();
+    }
+}
+
+pub fn open_ipc(
+    _ram_fd: RawFd,
+    _ram_phys: u64,
+    _ram_size: u64,
+    pool_host: *mut u8,
+    pool_pa: u64,
+    pool_size: u64,
+    log: LogFn,
+) -> Result<Box<dyn Gpu3d>, String> {
+    let mut cmd = [0i32; 2];
+    let mut notify = [0i32; 2];
+    let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, cmd.as_mut_ptr()) };
+    if rc != 0 {
+        return Err(format!("socketpair(cmd): {}", std::io::Error::last_os_error()));
+    }
+    let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, notify.as_mut_ptr()) };
+    if rc != 0 {
+        unsafe {
+            libc::close(cmd[0]);
+            libc::close(cmd[1]);
+        }
+        return Err(format!("socketpair(notify): {}", std::io::Error::last_os_error()));
+    }
+    unsafe {
+        libc::fcntl(cmd[0], libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(notify[0], libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("current_exe: {e}"))?
+        .parent()
+        .map(|p| p.join("oneios-venus"))
+        .ok_or("current_exe has no directory")?;
+    let spawned = Command::new(&exe)
+        .arg("--serve")
+        .env("ONEIOS_VENUS_CMD_FD", cmd[1].to_string())
+        .env("ONEIOS_VENUS_NOTIFY_FD", notify[1].to_string())
+        .spawn();
+    unsafe {
+        libc::close(cmd[1]);
+        libc::close(notify[1]);
+    }
+    let child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            unsafe {
+                libc::close(cmd[0]);
+                libc::close(notify[0]);
+            }
+            return Err(format!("spawn {}: {e}", exe.display()));
+        }
+    };
+    let mut conn = IpcConn { fd: cmd[0], pool: Pool::new(pool_size), pool_host: pool_host as usize, pool_pa, blobs: HashMap::new() };
+    let (rep, _) = conn.call(&OP_GET_CAPSET.to_le_bytes(), None).map_err(|e| format!("GetCapset: {e}"))?;
+    ipc_status(&rep).map_err(|e| format!("GetCapset: {e}"))?;
+    if rep.len() < 8 {
+        return Err("GetCapset: short reply".into());
+    }
+    let size = ipc_u32(&rep, 4) as usize;
+    if rep.len() < 8 + size {
+        return Err("GetCapset: short capset".into());
+    }
+    let capset = rep[8..8 + size].to_vec();
+
+    let retire: Arc<Mutex<Option<Retire>>> = Arc::new(Mutex::new(None));
+    let slot = retire.clone();
+    let nfd = notify[0];
+    thread::spawn(move || {
+        let mut buf = [0u8; 16];
+        loop {
+            let n = unsafe { libc::read(nfd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
+            if n <= 0 {
+                break;
+            }
+            if n < 16 {
+                continue;
+            }
+            let ctx = ipc_u32(&buf, 0);
+            let ring = ipc_u32(&buf, 4);
+            let fence = ipc_u64(&buf, 8);
+            if let Some(cb) = slot.lock().unwrap().as_ref() {
+                cb(ctx, ring, fence);
+            }
+        }
+    });
+
+    log(1, &format!("gpu: venus: oneios-venus --serve up, capset {} bytes", capset.len()));
+    Ok(Box::new(IpcRenderer {
+        conn: Mutex::new(conn),
+        capset,
+        log,
+        retire,
+        child: Mutex::new(Some(child)),
+        notify_fd: notify[0],
+        done: AtomicBool::new(false),
+    }))
+}
+
+impl Gpu3d for IpcRenderer {
+    fn capset_count(&self) -> u32 { 1 }
+
+    fn capset_info(&self, index: u32) -> Option<(u32, u32, u32)> {
+        (index == 0).then_some((CAPSET_VENUS, 0, self.capset.len() as u32))
+    }
+
+    fn capset(&self, id: u32, _version: u32, out: &mut [u8]) -> usize {
+        if id != CAPSET_VENUS {
+            return 0;
+        }
+        let n = self.capset.len().min(out.len());
+        out[..n].copy_from_slice(&self.capset[..n]);
+        n
+    }
+
+    fn ctx_create(&self, ctx: u32, capset: u32, name: &[u8]) -> Result<(), Errno> {
+        let mut req = Vec::with_capacity(16 + name.len());
+        req_u32(&mut req, OP_CTX_CREATE);
+        req_u32(&mut req, ctx);
+        req_u32(&mut req, capset);
+        req_u32(&mut req, name.len() as u32);
+        req.extend_from_slice(name);
+        let mut c = self.conn.lock().unwrap();
+        let (rep, _) = c.call(&req, None)?;
+        ipc_status(&rep)
+    }
+
+    fn ctx_destroy(&self, ctx: u32) {
+        let mut req = Vec::with_capacity(8);
+        req_u32(&mut req, OP_CTX_DESTROY);
+        req_u32(&mut req, ctx);
+        let mut c = self.conn.lock().unwrap();
+        let _ = c.call(&req, None);
+    }
+
+    fn submit(&self, ctx: u32, commands: &[u8]) -> Result<(), Errno> {
+        let mut req = Vec::with_capacity(12 + commands.len());
+        req_u32(&mut req, OP_SUBMIT_CMD);
+        req_u32(&mut req, ctx);
+        req_u32(&mut req, commands.len() as u32);
+        req.extend_from_slice(commands);
+        let mut c = self.conn.lock().unwrap();
+        let (rep, _) = c.call(&req, None)?;
+        ipc_status(&rep)
+    }
+
+    fn submit_fence(&self, ctx: u32, ring: u32, fence: u64) -> Result<(), Errno> {
+        let mut req = Vec::with_capacity(28);
+        req_u32(&mut req, OP_SUBMIT_FENCE);
+        req_u32(&mut req, ctx);
+        req_u32(&mut req, 0);
+        req_u64(&mut req, ring as u64);
+        req_u64(&mut req, fence);
+        let mut c = self.conn.lock().unwrap();
+        let (rep, _) = c.call(&req, None)?;
+        ipc_status(&rep)
+    }
+
+    fn create_blob(
+        &self,
+        ctx: u32,
+        res: u32,
+        _blob_mem: u32,
+        flags: u32,
+        blob_id: u64,
+        size: u64,
+        _entries: &[Entry],
+    ) -> Result<(), Errno> {
+        let mut c = self.conn.lock().unwrap();
+        conn_create_blob(&mut c, ctx, res, blob_id, size, flags)
+    }
+
+    fn map_blob(&self, res: u32) -> Result<(u64, u32), Errno> {
+        let c = self.conn.lock().unwrap();
+        let b = c.blobs.get(&res).ok_or(Errno(libc::ENOENT))?;
+        if !b.mapped {
+            return Err(Errno(libc::ENOMEM));
+        }
+        Ok((c.pool_pa + b.off, b.cache))
+    }
+
+    fn attach(&self, _ctx: u32, _res: u32, _attach: bool) -> Result<(), Errno> { Ok(()) }
+
+    fn unref(&self, res: u32) {
+        let mut c = self.conn.lock().unwrap();
+        conn_destroy_blob(&mut c, 0, res);
+    }
+
+    fn set_retire(&self, retire: Retire) {
+        *self.retire.lock().unwrap() = Some(retire);
+    }
+
+    fn shutdown(&self) {
+        (self.log)(1, "gpu: venus: ipc shutdown");
+        self.teardown();
+    }
+}
 /// Real hardware self-test on Mali-G610 MC4:
 /// 1) Allocates 1 MiB from /dev/dma_heap/system
 /// 2) Imports dma-buf into Vulkan via VK_EXT_external_memory_dma_buf

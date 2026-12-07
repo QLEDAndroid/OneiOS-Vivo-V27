@@ -209,7 +209,7 @@ named!(
 named!(
     /// gpu=: auto (3D when the host has KGSL, udmabuf and a dma heap; on an amdgpu host without KGSL, the amdgpu
     /// renderer when the gpuaddon carries OneiOSRadeonMetal and its self-test passes), 3d (or do not start), 2d.
-    Gpu { Auto = "auto", ThreeD = "3d", TwoD = "2d" }
+    Gpu { Auto = "auto", ThreeD = "3d", TwoD = "2d", Venus = "venus" }
 );
 named!(
     /// gpu-level=: deadline (default: the top level only for frames that would miss), hold (every render-server frame
@@ -457,7 +457,7 @@ pub struct NoRoom;
 
 pub const USAGE: &str = "usage: xnuhost --image DIR [--kernel FILE] [--data DIR] [--session DIR] [--runtime DIR]\n\
 \x20              [--session-abi 1] [--mode takeover|bench] [--cpus N] [--ram SIZE|auto]\n\
-\x20              [--boot-args TEXT] [--display shm|drm|none] [--gpu auto|3d|2d] [--width W --height H]\n\
+\x20              [--boot-args TEXT] [--display shm|drm|none] [--gpu auto|3d|2d|venus] [--width W --height H]\n\
 \x20              [--hz N] [--scale 2|3] [--display-format bgrx|rgba16f]\n\
 \x20              [--hw-backend samsung|treble] [--hw-backend-BRIDGE samsung|treble] [--hw-backend-fallback 0|1]\n\
 \x20              [--set haptics-native-impacts=0|1] (1: needs hw-backend-haptics=treble, hw-backend-fallback=0)\n\

@@ -32,6 +32,43 @@ jobs:
           tools/oneios-tool/target/release/oneios-tool build runtime stage-v27
           ls -lh stage-v27/bin/
 
+      - name: Build virglrenderer Venus (Android arm64 static lib)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq meson ninja-build pkg-config python3-yaml > /dev/null
+          ls -la external/virglrenderer/src/venus/ | head -n 20
+          grep -E "option\('(venus|egl|glx|drm|minigbm|render-server|tests)" external/virglrenderer/meson_options.txt || true
+          TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat > /tmp/android-arm64.cross <<EOF
+          [binaries]
+          c = '$TC/aarch64-linux-android30-clang'
+          cpp = '$TC/aarch64-linux-android30-clang++'
+          ar = '$TC/llvm-ar'
+          strip = '$TC/llvm-strip'
+          pkgconfig = 'false'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8-a'
+          endian = 'little'
+          EOF
+          meson setup build-venus external/virglrenderer \
+            --cross-file /tmp/android-arm64.cross \
+            --buildtype=release \
+            -Ddefault_library=static \
+            -Dvenus=true \
+            -Drender-server=false \
+            -Dminigbm_allocation=false \
+            -Dtests=false \
+            -Dfuzzer=false \
+            -Dvalgrind=false \
+            -Dtracing=none
+          ninja -C build-venus src/libvirglrenderer.a
+          mkdir -p stage-v27/lib
+          cp build-venus/src/libvirglrenderer.a stage-v27/lib/libvirglrenderer_venus.a
+          ls -lh stage-v27/lib/libvirglrenderer_venus.a
+          "$TC/llvm-nm" --defined-only stage-v27/lib/libvirglrenderer_venus.a | grep -E "vkr_renderer|virgl_renderer_init|virgl_renderer_context_create" | head -n 20
+
       - name: Build dynamic oneios-venus helper
         run: |
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"

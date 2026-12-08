@@ -674,6 +674,7 @@ struct IpcBlob {
     size: u64,
     mapped: bool,
     cache: u32,
+    in_ram_pool: bool,
 }
 
 struct IpcConn {
@@ -681,6 +682,8 @@ struct IpcConn {
     pool: Pool,
     pool_host: usize,
     pool_pa: u64,
+    pool_fd_off: u64,
+    pool_size: u64,
     blobs: HashMap<u32, IpcBlob>,
 }
 
@@ -707,11 +710,18 @@ fn conn_create_blob(c: &mut IpcConn, ctx: u32, res: u32, blob_id: u64, size: u64
     if rep.len() < 64 || c.pool_host == 0 {
         return Err(Errno(libc::EIO));
     }
+    let fd_type = ipc_u32(&rep, 4);
     let map_info = ipc_u32(&rep, 8);
     let fd_offset = ipc_u64(&rep, 12);
     let alloc_size = ipc_u64(&rep, 20);
     let Some(fd) = fd else { return Err(Errno(libc::EIO)) };
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    let cache = if map_info == 2 { MAP_CACHE_UNCACHED } else { MAP_CACHE_CACHED };
+    if fd_type == 1 && c.pool_size > 0 && fd_offset >= c.pool_fd_off && fd_offset.saturating_add(size.max(4096)) <= c.pool_fd_off.saturating_add(c.pool_size) {
+        let off = fd_offset - c.pool_fd_off;
+        c.blobs.insert(res, IpcBlob { base: off, off, size: size.max(4096), mapped: true, cache, in_ram_pool: true });
+        return Ok(());
+    }
     let len = alloc_size.max(size).max(4096);
     let delta = fd_offset & 0xfff;
     let map_len = (len + delta).saturating_add(0xfff) & !0xfff;
@@ -745,11 +755,13 @@ fn conn_destroy_blob(c: &mut IpcConn, res: u32) {
     req_u32(&mut req, res);
     let _ = c.call(&req, None);
     if let Some(b) = blob {
-        if b.mapped {
-            let addr = (c.pool_host as *mut u8).wrapping_add(b.base as usize);
-            unsafe { libc::munmap(addr.cast(), b.size as usize) };
+        if !b.in_ram_pool {
+            if b.mapped {
+                let addr = (c.pool_host as *mut u8).wrapping_add(b.base as usize);
+                unsafe { libc::munmap(addr.cast(), b.size as usize) };
+            }
+            c.pool.release(b.base, b.size);
         }
-        c.pool.release(b.base, b.size);
     }
 }
 
@@ -800,8 +812,8 @@ impl Drop for IpcRenderer {
 }
 
 pub fn open_ipc(
-    _ram_fd: RawFd,
-    _ram_phys: u64,
+    ram_fd: RawFd,
+    ram_phys: u64,
     _ram_size: u64,
     pool_host: *mut u8,
     pool_pa: u64,
@@ -831,12 +843,22 @@ pub fn open_ipc(
         .parent()
         .map(|p| p.join("oneios-venus"))
         .ok_or("current_exe has no directory")?;
-    let spawned = Command::new(&exe)
+    let pool_fd_off = pool_pa.saturating_sub(ram_phys);
+    let pool_fd = unsafe { libc::dup(ram_fd) };
+    let mut cmd_builder = Command::new(&exe);
+    cmd_builder
         .arg("--serve")
         .env("ONEIOS_VENUS_CMD_FD", cmd[1].to_string())
-        .env("ONEIOS_VENUS_NOTIFY_FD", notify[1].to_string())
-        .spawn();
+        .env("ONEIOS_VENUS_NOTIFY_FD", notify[1].to_string());
+    if pool_fd >= 0 && pool_size > 0 {
+        cmd_builder
+            .env("VENUS_POOL_FD", pool_fd.to_string())
+            .env("VENUS_POOL_FD_OFFSET", pool_fd_off.to_string())
+            .env("VENUS_POOL_SIZE", pool_size.to_string());
+    }
+    let spawned = cmd_builder.spawn();
     unsafe {
+        if pool_fd >= 0 { libc::close(pool_fd); }
         libc::close(cmd[1]);
         libc::close(notify[1]);
     }
@@ -850,7 +872,7 @@ pub fn open_ipc(
             return Err(format!("spawn {}: {e}", exe.display()));
         }
     };
-    let mut conn = IpcConn { fd: cmd[0], pool: Pool::new(pool_size), pool_host: pool_host as usize, pool_pa, blobs: HashMap::new() };
+    let mut conn = IpcConn { fd: cmd[0], pool: Pool::new(pool_size), pool_host: pool_host as usize, pool_pa, pool_fd_off, pool_size, blobs: HashMap::new() };
     let (rep, _) = conn.call(&OP_GET_CAPSET.to_le_bytes(), None).map_err(|e| format!("GetCapset: {e}"))?;
     ipc_status(&rep).map_err(|e| format!("GetCapset: {e}"))?;
     if rep.len() < 8 {

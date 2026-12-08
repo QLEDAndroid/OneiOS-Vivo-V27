@@ -343,6 +343,33 @@ fn serve() -> Result<(), String> {
         unsafe { std::env::set_var("ANDROID_EMU_VK_LOADER_PATH", "/system/lib64/libvulkan.so") };
     }
 
+    if std::env::var_os("VENUS_POOL_HOST_VA").is_none() {
+        if let (Some(fd), Some(off), Some(sz)) = (
+            std::env::var("VENUS_POOL_FD").ok().and_then(|v| v.parse::<i32>().ok()),
+            std::env::var("VENUS_POOL_FD_OFFSET").ok().and_then(|v| v.parse::<u64>().ok()),
+            std::env::var("VENUS_POOL_SIZE").ok().and_then(|v| v.parse::<u64>().ok()),
+        ) {
+            if fd >= 0 && sz > 0 {
+                let p = unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        sz as usize,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_SHARED,
+                        fd,
+                        off as libc::off_t,
+                    )
+                };
+                if p != libc::MAP_FAILED {
+                    unsafe { std::env::set_var("VENUS_POOL_HOST_VA", format!("0x{:x}", p as usize)) };
+                    eprintln!("oneios-venus: mapped VENUS_POOL_FD={fd} off=0x{off:x} size=0x{sz:x} at {p:p}");
+                } else {
+                    eprintln!("oneios-venus: mmap VENUS_POOL_FD failed: {}", std::io::Error::last_os_error());
+                }
+            }
+        }
+    }
+
     let flags = VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB;
     if !unsafe { vkr_renderer_init(flags, &VKR_CBS) } {
         return Err("vkr_renderer_init failed".into());

@@ -413,7 +413,7 @@ static bool
 dw_open_service(struct dw_renderer *r)
 {
    io_service_t svc = IOServiceGetMatchingService(
-      kIOMasterPortDefault, IOServiceMatching("IOAcceleratorES"));
+      MACH_PORT_NULL, IOServiceMatching("IOAcceleratorES"));
    if (!svc)
       return false;
    kern_return_t kr = IOServiceOpen(svc, mach_task_self(), DARWIN_VIRTGPU_OPEN_TYPE, &r->conn);

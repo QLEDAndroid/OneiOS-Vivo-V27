@@ -85,8 +85,15 @@ unsafe extern "C" {
     fn vkr_renderer_destroy_resource(ctx_id: u32, res_id: u32);
 }
 
+extern "C" fn on_debug_log(level: u32, msg: *const u8, _user_data: *mut c_void) {
+    if !msg.is_null() {
+        let s = unsafe { std::ffi::CStr::from_ptr(msg.cast()) };
+        eprintln!("oneios-venus[vkr {level}]: {}", s.to_string_lossy());
+    }
+}
+
 static VKR_CBS: VkrRendererCallbacks = VkrRendererCallbacks {
-    debug_logger: None,
+    debug_logger: Some(on_debug_log),
     retire_fence: Some(on_retire_fence),
 };
 

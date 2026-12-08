@@ -5,10 +5,10 @@ on:
       runner:
         description: 'macOS runner image'
         type: choice
-        default: 'macos-15'
+        default: 'macos-26'
         options:
           - macos-15
-          - macos-14
+          - macos-26
           - xcode-27
 
 permissions:

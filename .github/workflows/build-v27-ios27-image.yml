@@ -32,13 +32,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/ios27/inputs /tmp/ios27/tmp
-          tools/oneios-tool/target/release/oneios-tool image build \
+          ONEIOS_ALLOW_NO_METAL=1 tools/oneios-tool/target/release/oneios-tool image build \
             profiles/ios-27.0.1-iPhone18,2.toml \
             --repo . \
             --indir /tmp/ios27/inputs \
             --out /tmp/ios27/image-24A446 \
             --work /tmp/ios27/tmp \
-            --no-kernel
+            --scale 3 \
+            --no-kernel \
+            --no-fairplay \
+            --no-sapd \
+            --no-camera
           echo "=== BUILT IMAGE SET ==="
           ls -lh /tmp/ios27/image-24A446
           # Immediately reclaim ~25 GB of temp inputs before compressing
@@ -64,7 +68,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload part ab
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ios27-24A446-part-ab
@@ -72,7 +76,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload part ac
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ios27-24A446-part-ac
@@ -80,7 +84,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload part ad
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ios27-24A446-part-ad

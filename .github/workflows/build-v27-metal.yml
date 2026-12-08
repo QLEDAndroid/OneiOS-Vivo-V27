@@ -108,6 +108,12 @@ jobs:
           # Also inspect expected ICD path in build-adreno-metal-plugin.py for logs
           grep -n "libvulkan_freedreno" out/metal-rt/root/scripts/build-adreno-metal-plugin.py || true
 
+      - name: Stage metal2vulkan-rt and relax Mali-G610 floor
+        run: |
+          set -euo pipefail
+          bash userland/metal/rt/build.sh source
+          python3 tools/v27/patch-mali-metal-floor.py out/metal-rt/src/crates/metal2vulkan-runtime/src/floor.rs
+
       - name: Build metal2vulkan-rt + NativeAdrenoMetal.bundle + gpuaddon
         env:
           ONEIOS_METAL_TARGET: ${{ inputs.target }}

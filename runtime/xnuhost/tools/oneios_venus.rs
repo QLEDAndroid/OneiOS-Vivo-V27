@@ -230,6 +230,7 @@ fn handle(op: u32, req: &[u8], fds: &[i32]) -> (Vec<u8>, Option<i32>) {
                 } else {
                     let ok =
                         unsafe { vkr_renderer_submit_cmd(ctx, req[12..].as_ptr() as *mut c_void, size as u32) };
+                    eprintln!("oneios-venus: SUBMIT_CMD ctx={ctx} size={size} ok={ok}");
                     status = if ok { 0 } else { libc::EIO };
                 }
             }
@@ -279,6 +280,7 @@ fn handle(op: u32, req: &[u8], fds: &[i32]) -> (Vec<u8>, Option<i32>) {
                         &mut fd_offset,
                     )
                 };
+                eprintln!("oneios-venus: CREATE_RES ctx={} res={} blob_id={} size={} ok={} fd_type={} fd={} map_info={}", u32_at(req, 4), u32_at(req, 8), u64_at(req, 12), u64_at(req, 20), ok, fd_type, res_fd, map_info);
                 status = if ok { 0 } else { libc::EIO };
                 if ok && res_fd >= 0 {
                     out_fd = Some(res_fd);

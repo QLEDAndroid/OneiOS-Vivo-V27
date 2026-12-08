@@ -1,0 +1,88 @@
+name: Build iOS 27.0.1 (24A446) Image Set
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios27-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free runner disk space for 30+ GB IPSW extraction
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Install zstd
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd
+
+      - name: Build oneios-tool (Linux release)
+        run: cargo build --release --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+
+      - name: Fetch Apple IPSW members & build iOS 27.0.1 (24A446) image set
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ios27/inputs /tmp/ios27/tmp
+          tools/oneios-tool/target/release/oneios-tool image build \
+            profiles/ios-27.0.1-iPhone18,2.toml \
+            --repo . \
+            --indir /tmp/ios27/inputs \
+            --out /tmp/ios27/image-24A446 \
+            --work /tmp/ios27/tmp \
+            --no-kernel
+          echo "=== BUILT IMAGE SET ==="
+          ls -lh /tmp/ios27/image-24A446
+          # Immediately reclaim ~25 GB of temp inputs before compressing
+          rm -rf /tmp/ios27/inputs /tmp/ios27/tmp
+          df -h /
+
+      - name: Compress and split into 3.5 GB chunks
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ios27-parts
+          tar -cf - -C /tmp/ios27/image-24A446 . | zstd -T0 -3 | split -b 3500M - /tmp/ios27-parts/ios27-24A446.tar.zst.part-
+          (cd /tmp/ios27-parts && sha256sum ios27-24A446.tar.zst.part-* > SHA256SUMS.txt)
+          ls -lh /tmp/ios27-parts
+          cat /tmp/ios27-parts/SHA256SUMS.txt
+
+      - name: Upload part aa + checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios27-24A446-part-aa
+          path: |
+            /tmp/ios27-parts/ios27-24A446.tar.zst.part-aa
+            /tmp/ios27-parts/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload part ab
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios27-24A446-part-ab
+          path: /tmp/ios27-parts/ios27-24A446.tar.zst.part-ab
+          if-no-files-found: ignore
+
+      - name: Upload part ac
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios27-24A446-part-ac
+          path: /tmp/ios27-parts/ios27-24A446.tar.zst.part-ac
+          if-no-files-found: ignore
+
+      - name: Upload part ad
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios27-24A446-part-ad
+          path: /tmp/ios27-parts/ios27-24A446.tar.zst.part-ad
+          if-no-files-found: ignore

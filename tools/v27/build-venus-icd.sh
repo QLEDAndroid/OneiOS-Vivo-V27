@@ -89,10 +89,10 @@ c_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-dec
 cpp_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
 objc_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
 objcpp_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
-c_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
-cpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
-objc_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
-objcpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
+c_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
+cpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
+objc_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
+objcpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
 
 [host_machine]
 system = 'darwin'
@@ -101,6 +101,7 @@ cpu = 'arm64'
 endian = 'little'
 EOF
 
+python3 -c "import pathlib, re; p = pathlib.Path('out/v27-venus/mesa/src/vulkan/util/vk_entrypoints_gen.py'); s = p.read_text(); s2 = re.sub(r'__attribute__\s*\(\(\s*weak\s*\)\)', '__attribute__((weak_import))', s); p.write_text(s2); print('Patched vk_entrypoints_gen.py weak_import:', s != s2)"
 meson setup "$MESA_BUILD" "$MESA_SRC" \
   --cross-file "$OUT/ios-cross.ini" \
   --buildtype=release \

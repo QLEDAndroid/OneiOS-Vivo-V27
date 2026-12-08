@@ -101,8 +101,34 @@ cpu = 'arm64'
 endian = 'little'
 EOF
 
-python3 -c "import pathlib, re; p = pathlib.Path('out/v27-venus/mesa/src/vulkan/util/vk_entrypoints_gen.py'); s = p.read_text(); s2 = re.sub(r'__attribute__\s*\(\(\s*weak\s*\)\)', '__attribute__((weak_import))', s); p.write_text(s2); print('Patched vk_entrypoints_gen.py weak_import:', s != s2)"
-python3 -c "import pathlib, re; m = pathlib.Path('out/v27-venus/mesa/src/virtio/vulkan/meson.build'); s = m.read_text(); s2 = re.sub(r'link_args\s*:\s*\[', \"link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip', \", s, count=1); s2 = re.sub(r'link_args\s*:\s*([^\[\],\n]+)', \"link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip'] + [\\1]\", s2, count=1) if s2 == s else s2; s2 = s2.replace(\"'vulkan_virtio',\", \"'vulkan_virtio',\n  link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip'],\", 1) if 'dynamic_lookup' not in s2 else s2; m.write_text(s2); print('Patched virtio/vulkan/meson.build link_args:', 'dynamic_lookup' in s2)"
+python3 - << 'PYEOF'
+import pathlib, re
+
+# 1. Mach-O weak_import instead of ELF weak for Vulkan entrypoints
+p1 = pathlib.Path("out/v27-venus/mesa/src/vulkan/util/vk_entrypoints_gen.py")
+s1 = p1.read_text()
+s1_new = re.sub(r"__attribute__\s*\(\(\s*weak\s*\)\)", "__attribute__((weak_import))", s1)
+p1.write_text(s1_new)
+print("Patched vk_entrypoints_gen.py weak_import:", s1 != s1_new)
+
+# 2. Scope Darwin dynamic_lookup + dead_strip ONLY to libvulkan_virtio
+p2 = pathlib.Path("out/v27-venus/mesa/src/virtio/vulkan/meson.build")
+s2 = p2.read_text()
+def add_darwin_link_args(m):
+    rhs = m.group(2).strip()
+    if rhs.startswith("["):
+        return m.group(1) + "['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip'] + " + rhs
+    return m.group(1) + "['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip', " + rhs + "]"
+
+s2_new, n = re.subn(r"(link_args\s*:\s*)([^,\n]+)", add_darwin_link_args, s2, count=1)
+if n == 0:
+    s2_new = s2.replace("'vulkan_virtio',", "'vulkan_virtio',\n  link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip'],", 1)
+assert "dynamic_lookup" in s2_new and "\x01" not in s2_new, f"Unexpected meson.build patch result (n={n})"
+p2.write_text(s2_new)
+for line in s2_new.splitlines():
+    if "dynamic_lookup" in line:
+        print("Patched meson.build line:", line.strip())
+PYEOF
 meson setup "$MESA_BUILD" "$MESA_SRC" \
   --cross-file "$OUT/ios-cross.ini" \
   --buildtype=release \

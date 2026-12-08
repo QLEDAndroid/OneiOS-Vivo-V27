@@ -717,7 +717,7 @@ fn conn_create_blob(c: &mut IpcConn, ctx: u32, res: u32, blob_id: u64, size: u64
     let Some(fd) = fd else { return Err(Errno(libc::EIO)) };
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
     let cache = if map_info == 2 { MAP_CACHE_UNCACHED } else { MAP_CACHE_CACHED };
-    if fd_type == 1 && c.pool_size > 0 && fd_offset >= c.pool_fd_off && fd_offset.saturating_add(size.max(4096)) <= c.pool_fd_off.saturating_add(c.pool_size) {
+    if fd_type == 2 && c.pool_size > 0 && fd_offset >= c.pool_fd_off && fd_offset.saturating_add(size.max(4096)) <= c.pool_fd_off.saturating_add(c.pool_size) {
         let off = fd_offset - c.pool_fd_off;
         c.blobs.insert(res, IpcBlob { ctx, base: off, off, size: size.max(4096), mapped: true, cache, in_ram_pool: true });
         return Ok(());

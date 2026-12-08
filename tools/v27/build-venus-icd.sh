@@ -89,10 +89,10 @@ c_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-dec
 cpp_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
 objc_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
 objcpp_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
-c_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
-cpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
-objc_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
-objcpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip']
+c_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
+cpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
+objc_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
+objcpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
 
 [host_machine]
 system = 'darwin'
@@ -102,6 +102,7 @@ endian = 'little'
 EOF
 
 python3 -c "import pathlib, re; p = pathlib.Path('out/v27-venus/mesa/src/vulkan/util/vk_entrypoints_gen.py'); s = p.read_text(); s2 = re.sub(r'__attribute__\s*\(\(\s*weak\s*\)\)', '__attribute__((weak_import))', s); p.write_text(s2); print('Patched vk_entrypoints_gen.py weak_import:', s != s2)"
+python3 -c "import pathlib, re; m = pathlib.Path('out/v27-venus/mesa/src/virtio/vulkan/meson.build'); s = m.read_text(); s2 = re.sub(r'link_args\s*:\s*\[', \"link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip', \", s, count=1); s2 = re.sub(r'link_args\s*:\s*([^\[\],\n]+)', \"link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip'] + [\\1]\", s2, count=1) if s2 == s else s2; s2 = s2.replace(\"'vulkan_virtio',\", \"'vulkan_virtio',\n  link_args : ['-Wl,-undefined,dynamic_lookup', '-Wl,-dead_strip'],\", 1) if 'dynamic_lookup' not in s2 else s2; m.write_text(s2); print('Patched virtio/vulkan/meson.build link_args:', 'dynamic_lookup' in s2)"
 meson setup "$MESA_BUILD" "$MESA_SRC" \
   --cross-file "$OUT/ios-cross.ini" \
   --buildtype=release \

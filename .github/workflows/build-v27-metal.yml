@@ -1,0 +1,137 @@
+name: Build Vivo V27 Mali Metal + Camera (B3.2b)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner pool
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-26
+          - xcode-27
+      target:
+        description: 'Guest target ("<product> <build>")'
+        type: string
+        default: 'iPhone18,2 24A446'
+
+permissions:
+  contents: read
+
+jobs:
+  build-v27-mali-metal:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fix script permissions
+        run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
+
+      - name: Select Xcode and iPhoneOS SDK
+        run: |
+          set -euo pipefail
+          pick=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$pick" ]; then sudo xcode-select -s "$pick/Contents/Developer"; fi
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "iPhoneOS SDK: $sdk"
+          ver=$(sed -n 's/.*"Version" *: *"\([0-9.]*\)".*/\1/p' "$sdk/SDKSettings.json" | head -1)
+          case "$ver" in
+            2[7-9]*|[3-9][0-9]*) min=27.0 ;;
+            *) min=${ver%.*} ; [ -n "$min" ] || min=26.0 ;;
+          esac
+          echo "SDK=$ver IOS_MIN=$min"
+          echo "IOS_MIN=$min" >> "$GITHUB_ENV"
+          echo "IOS_TARGET=arm64e-apple-ios$min" >> "$GITHUB_ENV"
+
+      - name: Install Meson + Ninja via pip and LLVM (llvm-as) via brew
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -q --upgrade pip
+          "$RUNNER_TEMP/py/bin/pip" install -q meson ninja mako pyyaml packaging
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+          brew install llvm
+          LLVM_PREFIX=$(brew --prefix llvm)
+          echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          "$LLVM_PREFIX/bin/llvm-as" --version
+
+      - name: Install Rust 1.98.0 + rust-src (for metal2vulkan-rt)
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.98.0 --profile minimal
+          rustup +1.98.0 component add rust-src
+          cargo +1.98.0 --version
+
+      - name: Fetch pinned sources
+        run: |
+          set -euo pipefail
+          kernel/fetch.sh Droid-VM-UniXNU
+          scripts/setup/get-references.sh NativeMetal NativeAdreno NativeMobileDisplay AdrenoPM4 metal2vulkan mesa-droidvm
+
+      - name: Build Mesa Venus Vulkan ICD for Mali-G610
+        run: bash tools/v27/build-venus-icd.sh
+
+      - name: Build oneios-tool
+        run: cargo build --release --manifest-path tools/oneios-tool/Cargo.toml -p oneios-tool
+
+      - name: Stage Metal build and inject Venus ICD
+        env:
+          ONEIOS_METAL_TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          TOOL=tools/oneios-tool/target/release/oneios-tool
+          BUILD_ID="${ONEIOS_METAL_TARGET##* }"
+          "$TOOL" build guest metal --build "$BUILD_ID" --out out/v27-metal --component stage
+
+          ICD=$(find out/v27-venus -name 'libvulkan_virtio.dylib' -print -quit)
+          [ -s "$ICD" ] || { echo "::error::libvulkan_virtio.dylib not found"; exit 1; }
+          echo "Using Venus ICD: $ICD"
+
+          # Place Venus ICD where build-adreno-metal-plugin.py expects Turnip's dylib
+          DEST_DIR=out/metal-rt/root/build/mesa-tu-ios27/src/freedreno/vulkan
+          mkdir -p "$DEST_DIR"
+          cp -f "$ICD" "$DEST_DIR/libvulkan_freedreno.dylib"
+          install_name_tool -id "@loader_path/libvulkan_freedreno.dylib" "$DEST_DIR/libvulkan_freedreno.dylib"
+          codesign -f -s - "$DEST_DIR/libvulkan_freedreno.dylib"
+
+          # Write pipeline cache build ID from Venus ICD sha256
+          shasum -a 256 "$DEST_DIR/libvulkan_freedreno.dylib" | awk '{print substr($1,1,16)}' > out/metal-rt/root/build/mesa-tu-ios27/oneios-tu-build-id.txt
+          cat out/metal-rt/root/build/mesa-tu-ios27/oneios-tu-build-id.txt
+
+          # Also inspect expected ICD path in build-adreno-metal-plugin.py for logs
+          grep -n "libvulkan_freedreno" out/metal-rt/root/scripts/build-adreno-metal-plugin.py || true
+
+      - name: Build metal2vulkan-rt + NativeAdrenoMetal.bundle + gpuaddon
+        env:
+          ONEIOS_METAL_TARGET: ${{ inputs.target }}
+          JOBS: '4'
+        run: |
+          set -euo pipefail
+          TOOL=tools/oneios-tool/target/release/oneios-tool
+          BUILD_ID="${ONEIOS_METAL_TARGET##* }"
+          "$TOOL" build guest metal --build "$BUILD_ID" --out out/v27-metal --component plugin,finish,addon 2>&1 | tee out/v27-metal-build.log
+
+      - name: Build Camera + Combined Mali Metal & Camera gpuaddon
+        run: |
+          set -euo pipefail
+          TOOL=tools/oneios-tool/target/release/oneios-tool
+          bash userland/camera/build.sh
+          CAM_DIR=$(dirname "$(find out -maxdepth 4 -name 'H9ISP.mediacapture' -print -quit)")
+          echo "Camera dir: $CAM_DIR"
+          "$TOOL" ios addon out/v27-metal/vivo-v27-combined.gpuaddon \
+            --metal out/v27-metal/NativeAdrenoMetal.bundle \
+            --camera "$CAM_DIR"
+          ls -la out/v27-metal/
+
+      - name: Upload Mali Metal + Camera artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivo-v27-mali-metal
+          path: |
+            out/v27-metal/
+            out/v27-metal-build.log
+          if-no-files-found: error

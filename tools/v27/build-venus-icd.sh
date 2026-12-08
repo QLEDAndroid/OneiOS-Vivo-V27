@@ -78,14 +78,21 @@ cat > "$OUT/ios-cross.ini" <<EOF
 [binaries]
 c = '$CC'
 cpp = '$CXX'
+objc = '$CC'
+objcpp = '$CXX'
 ar = '$AR'
 strip = '$STRIP'
+pkg-config = 'false'
 
 [built-in options]
 c_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
 cpp_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
+objc_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
+objcpp_args = ['-target', '$TARGET', '-isysroot', '$SDK', '-O2', '-Wno-deprecated-declarations']
 c_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
 cpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
+objc_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
+objcpp_link_args = ['-target', '$TARGET', '-isysroot', '$SDK']
 
 [host_machine]
 system = 'darwin'

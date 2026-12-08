@@ -64,7 +64,9 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.98.0 --profile minimal
           rustup +1.98.0 component add rust-src
+          rustup toolchain install nightly-2026-11-03 --profile minimal -c rust-src
           cargo +1.98.0 --version
+          cargo +nightly-2026-11-03 --version
 
       - name: Fetch pinned sources
         run: |

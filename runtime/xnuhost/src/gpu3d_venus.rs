@@ -548,7 +548,7 @@ impl Gpu3d for VenusRenderer {
         let st = self.state.lock().unwrap();
         let b = st.blobs.get(&res).ok_or(Errno(libc::ENOENT))?;
         let off = b.pool_off.ok_or(Errno(libc::ENOMEM))?;
-        Ok((self.pool_pa + off, MAP_CACHE_CACHED))
+        Ok((off, MAP_CACHE_CACHED))
     }
 
     fn attach(&self, _ctx: u32, _res: u32, _attach: bool) -> Result<(), Errno> { Ok(()) }
@@ -975,7 +975,7 @@ impl Gpu3d for IpcRenderer {
         if !b.mapped {
             return Err(Errno(libc::ENOMEM));
         }
-        Ok((c.pool_pa + b.off, b.cache))
+        Ok((b.off, b.cache))
     }
 
     fn attach(&self, _ctx: u32, _res: u32, _attach: bool) -> Result<(), Errno> { Ok(()) }

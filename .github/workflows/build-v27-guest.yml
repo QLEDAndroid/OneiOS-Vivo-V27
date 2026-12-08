@@ -1,32 +1,34 @@
 name: Build Vivo V27 Guest (Camera + Venus ICD)
+
 on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macOS runner image'
+        description: macOS runner pool
         type: choice
-        default: 'macos-26'
+        default: macos-15-intel
         options:
-          - macos-15
+          - macos-15-intel
+          - macos-26-intel
           - macos-26
+          - macos-15
           - xcode-27
-
-permissions:
-  contents: read
+      build_camera:
+        description: Also rebuild H9ISP.mediacapture + H9ISP.gpuaddon
+        type: boolean
+        default: false
 
 jobs:
   build-v27-guest:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 90
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
-      - name: Restore executable bits
+      - name: Fix script permissions
         run: git grep -zIl -e '^#!' | xargs -0 -r chmod +x
 
-      - name: Select newest Xcode & show iPhoneOS SDK
+      - name: Select Xcode
         run: |
           set -euo pipefail
           pick=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)
@@ -34,23 +36,45 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
 
-      - name: Install Meson, Ninja & Python deps
+      - name: Install Meson + Ninja via pip
         run: |
           set -euo pipefail
-          brew install ninja uv
-          uv venv --python 3.12 "$RUNNER_TEMP/py"
-          uv pip install --python "$RUNNER_TEMP/py/bin/python" meson mako pyyaml packaging
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -q --upgrade pip
+          "$RUNNER_TEMP/py/bin/pip" install -q meson ninja mako pyyaml packaging
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
 
-      - name: Fetch mesa-droidvm
+      - name: Fetch Mesa (mesa-droidvm)
         run: scripts/setup/get-references.sh mesa-droidvm
 
-      - name: Build libvulkan_virtio.dylib (Mesa Venus ICD for iOS)
+      - name: Build Mesa Venus Vulkan ICD for iOS
         run: bash tools/v27/build-venus-icd.sh
 
-      - name: Upload Vivo V27 Venus ICD artifact
+      - name: Collect Venus ICD artifact
+        run: |
+          set -euo pipefail
+          mkdir -p out/v27-venus-artifact
+          find out/v27-venus -maxdepth 5 \( -name 'libvulkan_virtio.dylib' -o -name '*.json' -o -name '*.txt' \) -exec cp -f {} out/v27-venus-artifact/ \;
+          ls -la out/v27-venus-artifact
+
+      - name: Upload Venus ICD artifact
         uses: actions/upload-artifact@v4
         with:
           name: vivo-v27-venus-icd
-          path: out/v27-venus/libvulkan_virtio.dylib
-          retention-days: 14
+          path: out/v27-venus-artifact/
+          if-no-files-found: error
+
+      - name: Build Camera + GPU Addon (optional)
+        if: ${{ inputs.build_camera }}
+        run: |
+          set -euo pipefail
+          bash userland/camera/build.sh
+          mkdir -p out/v27-camera-artifact
+          find out -maxdepth 4 \( -name 'H9ISP.mediacapture' -o -name 'H9ISP.gpuaddon*' -o -name 'cdhashes.txt' \) -exec cp -f {} out/v27-camera-artifact/ \;
+
+      - name: Upload Camera artifact
+        if: ${{ inputs.build_camera }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivo-v27-camera-guest
+          path: out/v27-camera-artifact/

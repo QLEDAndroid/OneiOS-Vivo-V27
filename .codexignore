@@ -1,0 +1,5 @@
+docs/archive/
+external/
+userland/metal-amd/
+*.zip
+*.tar.zst

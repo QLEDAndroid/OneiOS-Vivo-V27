@@ -54,7 +54,8 @@ jobs:
           "$RUNNER_TEMP/py/bin/pip" install -q --upgrade pip
           "$RUNNER_TEMP/py/bin/pip" install -q meson ninja mako pyyaml packaging
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-          brew install llvm
+          brew install llvm shaderc glslang spirv-tools
+          glslc --version
           LLVM_PREFIX=$(brew --prefix llvm)
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
           "$LLVM_PREFIX/bin/llvm-as" --version

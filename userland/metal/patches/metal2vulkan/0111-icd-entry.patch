@@ -1,33 +1,49 @@
 --- a/crates/metal2vulkan-runtime/src/device/create.rs
 +++ b/crates/metal2vulkan-runtime/src/device/create.rs
-@@ -525,6 +525,31 @@
+@@ -515,6 +515,36 @@
+ 
+ /// The Vulkan loader: `loader` where the options name one, else the first of
+ /// [`default_loaders`] that opens. [`Error::LoaderNotFound`] names each library tried.
++#[cfg(unix)]
++unsafe fn open_icd_entry(path: &Path) -> Option<ash::Entry> {
++    use std::ffi::CString;
++    use std::os::unix::ffi::OsStrExt;
++    let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
++    let handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
++    if handle.is_null() {
++        return None;
++    }
++    let sym = unsafe { libc::dlsym(handle, c"vk_icdGetInstanceProcAddr".as_ptr()) };
++    if sym.is_null() {
++        unsafe { libc::dlclose(handle) };
++        return None;
++    }
++    let neg = unsafe { libc::dlsym(handle, c"vk_icdNegotiateLoaderICDInterfaceVersion".as_ptr()) };
++    if !neg.is_null() {
++        let neg_fn: unsafe extern "system" fn(*mut u32) -> ash::vk::Result =
++            unsafe { std::mem::transmute(neg) };
++        let mut ver: u32 = 5;
++        let _ = unsafe { neg_fn(&mut ver) };
++    }
++    let get_instance_proc_addr: ash::vk::PFN_vkGetInstanceProcAddr =
++        unsafe { std::mem::transmute(sym) };
++    Some(unsafe {
++        ash::Entry::from_static_fn(ash::StaticFn {
++            get_instance_proc_addr,
++        })
++    })
++}
++
+ pub(crate) fn open_loader(loader: Option<&Path>) -> Result<ash::Entry, Error> {
+     let tried = match loader {
+         Some(path) => vec![path.to_path_buf()],
+@@ -525,6 +555,10 @@
          if let Ok(entry) = unsafe { ash::Entry::load_from(path) } {
              return Ok(entry);
          }
 +        #[cfg(unix)]
-+        if let Ok(c_path) = std::ffi::CString::new(path.to_string_lossy().as_bytes()) {
-+            // SAFETY: loading a Vulkan ICD dylib and resolving vk_icdGetInstanceProcAddr.
-+            let handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-+            if !handle.is_null() {
-+                // SAFETY: handle is a live dlopen handle.
-+                let icd_sym = unsafe { libc::dlsym(handle, c"vk_icdGetInstanceProcAddr".as_ptr()) };
-+                if !icd_sym.is_null() {
-+                    // SAFETY: handle is a live dlopen handle.
-+                    let neg_sym = unsafe { libc::dlsym(handle, c"vk_icdNegotiateLoaderICDInterfaceVersion".as_ptr()) };
-+                    if !neg_sym.is_null() {
-+                        let mut version: u32 = 7;
-+                        // SAFETY: Mesa's vk_icdNegotiateLoaderICDInterfaceVersion signature.
-+                        let negotiate: unsafe extern "system" fn(*mut u32) -> vk::Result = unsafe { std::mem::transmute(neg_sym) };
-+                        let _ = unsafe { negotiate(&mut version) };
-+                    }
-+                    // SAFETY: icd_sym is vk_icdGetInstanceProcAddr.
-+                    let get_instance_proc_addr: vk::PFN_vkGetInstanceProcAddr = unsafe { std::mem::transmute(icd_sym) };
-+                    // SAFETY: get_instance_proc_addr is valid for the lifetime of the process.
-+                    return Ok(unsafe { ash::Entry::from_static_fn(ash::StaticFn { get_instance_proc_addr }) });
-+                }
-+                // SAFETY: close unused handle if neither entry symbol was found.
-+                unsafe { libc::dlclose(handle) };
-+            }
++        if let Some(entry) = unsafe { open_icd_entry(path) } {
++            return Ok(entry);
 +        }
      }
      Err(Error::LoaderNotFound(LoaderNotFound { tried }))

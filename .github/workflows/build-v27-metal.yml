@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           bash userland/metal/rt/build.sh source
-          python3 tools/v27/patch-mali-metal-floor.py out/metal-rt/src/crates/metal2vulkan-runtime/src/floor.rs
+          python3 tools/v27/patch-mali-metal-floor.py out/m2v-rt/src/crates/metal2vulkan-runtime/src/floor.rs
 
       - name: Build metal2vulkan-rt + NativeAdrenoMetal.bundle + gpuaddon
         env:

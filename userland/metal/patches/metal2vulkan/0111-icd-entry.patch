@@ -1,6 +1,6 @@
 --- a/crates/metal2vulkan-runtime/src/device/create.rs
 +++ b/crates/metal2vulkan-runtime/src/device/create.rs
-@@ -515,6 +515,36 @@
+@@ -526,6 +526,36 @@ pub(crate) fn default_loaders(vulkan_sdk: Option<&Path>) -> Vec<PathBuf> {
  
  /// The Vulkan loader: `loader` where the options name one, else the first of
  /// [`default_loaders`] that opens. [`Error::LoaderNotFound`] names each library tried.
@@ -37,14 +37,19 @@
  pub(crate) fn open_loader(loader: Option<&Path>) -> Result<ash::Entry, Error> {
      let tried = match loader {
          Some(path) => vec![path.to_path_buf()],
-@@ -525,6 +555,10 @@
-         if let Ok(entry) = unsafe { ash::Entry::load_from(path) } {
-             return Ok(entry);
+@@ -538,7 +568,14 @@ pub(crate) fn open_loader(loader: Option<&Path>) -> Result<ash::Entry, Error> {
+                 trace_init!("Vulkan entry path={} loaded", path.display());
+                 return Ok(entry);
+             }
+-            Err(err) => trace_init!("Vulkan entry path={} error={err}", path.display()),
++            Err(err) => {
++                trace_init!("Vulkan entry path={} error={err}", path.display());
++                #[cfg(unix)]
++                if let Some(entry) = unsafe { open_icd_entry(path) } {
++                    trace_init!("Vulkan ICD entry path={} loaded", path.display());
++                    return Ok(entry);
++                }
++            }
          }
-+        #[cfg(unix)]
-+        if let Some(entry) = unsafe { open_icd_entry(path) } {
-+            return Ok(entry);
-+        }
      }
      Err(Error::LoaderNotFound(LoaderNotFound { tried }))
- }

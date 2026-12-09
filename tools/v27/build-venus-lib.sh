@@ -105,8 +105,155 @@ const char *os_get_option(const char *name) {
 }
 EOF
 
-SRCS=(
-  "$OUT/os_misc_android.c"
+python3 - "$V/src/venus/vkr_device_memory.c" <<'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text()
+if "ONEIOS_DMA_HEAP_IOCTL_ALLOC" not in txt:
+    old = """#else
+
+static inline int
+vkr_gbm_bo_get_fd(ASSERTED void *gbm_bo)
+{
+   vkr_log("minigbm_allocation is not enabled");
+   assert(!gbm_bo);
+   return -1;
+}
+
+static inline void
+vkr_gbm_bo_destroy(ASSERTED void *gbm_bo)
+{
+   vkr_log("minigbm_allocation is not enabled");
+   assert(!gbm_bo);
+}
+
+static inline VkResult
+vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *physical_dev,
+                                         UNUSED const VkMemoryAllocateInfo *alloc_info,
+                                         UNUSED void **out_gbm_bo,
+                                         UNUSED VkImportMemoryFdInfoKHR *out_fd_info)
+{
+   vkr_log("minigbm_allocation is not enabled");
+   return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+#endif /* ENABLE_GBM_ALLOCATION */"""
+    new = """#elif defined(__ANDROID__)
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+struct oneios_dma_heap_alloc {
+   uint64_t len;
+   uint32_t fd;
+   uint32_t fd_flags;
+   uint64_t heap_flags;
+};
+#define ONEIOS_DMA_HEAP_IOCTL_ALLOC _IOWR('H', 0x0, struct oneios_dma_heap_alloc)
+
+static inline int
+vkr_gbm_bo_get_fd(void *gbm_bo)
+{
+   int base_fd = (int)(intptr_t)gbm_bo - 1;
+   if (base_fd < 0)
+      return -EBADF;
+   int dup_fd = os_dupfd_cloexec(base_fd);
+   return dup_fd < 0 ? -errno : dup_fd;
+}
+
+static inline void
+vkr_gbm_bo_destroy(void *gbm_bo)
+{
+   int base_fd = (int)(intptr_t)gbm_bo - 1;
+   if (base_fd >= 0)
+      close(base_fd);
+}
+
+static inline VkResult
+vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *physical_dev,
+                                         const VkMemoryAllocateInfo *alloc_info,
+                                         void **out_gbm_bo,
+                                         VkImportMemoryFdInfoKHR *out_fd_info)
+{
+   static int heap_fd = -1;
+   if (heap_fd < 0) {
+      int fd = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
+      if (fd < 0) {
+         vkr_log("failed to open /dev/dma_heap/system (%s)", strerror(errno));
+         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+      }
+      heap_fd = fd;
+   }
+
+   uint64_t size = align(alloc_info->allocationSize, (uint64_t)getpagesize());
+   if (size < 4096)
+      size = 4096;
+
+   struct oneios_dma_heap_alloc req = {
+      .len = size,
+      .fd = 0,
+      .fd_flags = O_RDWR | O_CLOEXEC,
+      .heap_flags = 0,
+   };
+   if (ioctl(heap_fd, ONEIOS_DMA_HEAP_IOCTL_ALLOC, &req) < 0) {
+      vkr_log("DMA_HEAP_IOCTL_ALLOC(%llu) failed (%s)", (unsigned long long)size, strerror(errno));
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+
+   int base_fd = (int)req.fd;
+   int import_fd = os_dupfd_cloexec(base_fd);
+   if (import_fd < 0) {
+      int err = errno;
+      close(base_fd);
+      return err == EMFILE ? VK_ERROR_TOO_MANY_OBJECTS : VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
+
+   *out_gbm_bo = (void *)(intptr_t)(base_fd + 1);
+   *out_fd_info = (VkImportMemoryFdInfoKHR){
+      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+      .pNext = alloc_info->pNext,
+      .fd = import_fd,
+      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+   };
+   return VK_SUCCESS;
+}
+
+#else
+
+static inline int
+vkr_gbm_bo_get_fd(ASSERTED void *gbm_bo)
+{
+   vkr_log("minigbm_allocation is not enabled");
+   assert(!gbm_bo);
+   return -1;
+}
+
+static inline void
+vkr_gbm_bo_destroy(ASSERTED void *gbm_bo)
+{
+   vkr_log("minigbm_allocation is not enabled");
+   assert(!gbm_bo);
+}
+
+static inline VkResult
+vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *physical_dev,
+                                         UNUSED const VkMemoryAllocateInfo *alloc_info,
+                                         UNUSED void **out_gbm_bo,
+                                         UNUSED VkImportMemoryFdInfoKHR *out_fd_info)
+{
+   vkr_log("minigbm_allocation is not enabled");
+   return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+#endif /* ENABLE_GBM_ALLOCATION */"""
+    assert old in txt, "vkr_device_memory.c #else block not found"
+    p.write_text(txt.replace(old, new, 1))
+    print("Patched vkr_device_memory.c for Android dma_heap")
+PYEOF
+
+SRCS=(  "$OUT/os_misc_android.c"
   "$V"/src/venus/vkr_*.c
   "$V/src/virgl_context.c"
   "$V/src/virgl_resource.c"

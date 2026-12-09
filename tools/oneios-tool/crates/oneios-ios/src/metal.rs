@@ -180,6 +180,43 @@ pub fn stage_edit(root: &Path, hooks: &Path, jobs: &str, knows: bool, rt: bool) 
     std::fs::write(&frontend, format!("{}{}", &text[..b], &text[e..]))?;
     println!("metal: staged NativeBridgeMetalFrontend.mm: its supportsFamily: caller block removed; build-adreno-metal-plugin.py inserts the base's (RenderBox, WebGPU, ANGLE)");
     edit(root, "drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm", &frontend_camera_edits())?;
+    if !rt {
+        let mut fe = std::fs::read_to_string(&frontend)?;
+        for (weak_decl, null_decl) in [
+            (
+                "extern \"C\" bool nmb_encoder_memory_barrier(NmbEncoder *) __attribute__((weak));",
+                "static bool (*nmb_encoder_memory_barrier)(NmbEncoder *) = nullptr;",
+            ),
+            (
+                "extern \"C\" bool nmb_encoder_texture_barrier(NmbEncoder *) __attribute__((weak));",
+                "static bool (*nmb_encoder_texture_barrier)(NmbEncoder *) = nullptr;",
+            ),
+            (
+                "extern \"C\" NmbTexture *nmb_texture_new_swizzle(NmbDevice *,const struct NmbTextureDescriptor *,uint32_t) __attribute__((weak));",
+                "static NmbTexture *(*nmb_texture_new_swizzle)(NmbDevice *,const struct NmbTextureDescriptor *,uint32_t) = nullptr;",
+            ),
+            (
+                "extern \"C\" NmbTexture *nmb_texture_new_on_buffer_swizzle(NmbBuffer *,const struct NmbTextureDescriptor *,uint64_t,uint64_t,bool,uint32_t) __attribute__((weak));",
+                "static NmbTexture *(*nmb_texture_new_on_buffer_swizzle)(NmbBuffer *,const struct NmbTextureDescriptor *,uint64_t,uint64_t,bool,uint32_t) = nullptr;",
+            ),
+            (
+                "extern \"C\" NmbTexture *nmb_texture_new_on_surface_swizzle(NmbBuffer *,const struct NmbTextureDescriptor *,uint64_t,uint64_t,uint32_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint32_t) __attribute__((weak));",
+                "static NmbTexture *(*nmb_texture_new_on_surface_swizzle)(NmbBuffer *,const struct NmbTextureDescriptor *,uint64_t,uint64_t,uint32_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint32_t) = nullptr;",
+            ),
+            (
+                "extern \"C\" NmbTexture *nmb_texture_new_linear_swizzle(NmbBuffer *,const struct NmbTextureDescriptor *,uint64_t,uint64_t,uint64_t,uint32_t) __attribute__((weak));",
+                "static NmbTexture *(*nmb_texture_new_linear_swizzle)(NmbBuffer *,const struct NmbTextureDescriptor *,uint64_t,uint64_t,uint64_t,uint32_t) = nullptr;",
+            ),
+            (
+                "extern \"C\" NmbTexture *nmb_heap_new_texture_swizzle(const NmbHeap *,const struct NmbTextureDescriptor *,uint64_t,uint32_t) __attribute__((weak));",
+                "static NmbTexture *(*nmb_heap_new_texture_swizzle)(const NmbHeap *,const struct NmbTextureDescriptor *,uint64_t,uint32_t) = nullptr;",
+            ),
+        ] {
+            fe = fe.replace(weak_decl, null_decl);
+        }
+        std::fs::write(&frontend, fe)?;
+        println!("metal: staged NativeBridgeMetalFrontend.mm: rt-only weak symbols stubbed to nullptr for 624bab3");
+    }
     edit(root, "drivers/AdrenoMetal/PrimeShaders.h", &prime_shaders_edits())?;
     edit(root, "drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm", &pool_row_edits())?;
     edit(root, "drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm", &client_cache_edits())?;

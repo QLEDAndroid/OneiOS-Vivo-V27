@@ -56,7 +56,7 @@ fn motion_boot_arg_on(boot_args: &str) -> bool {
 /// The video encoder's media pool (runtime/bridges/encoder): the V4L2 OUTPUT (NV12) and CAPTURE (bitstream) buffers
 /// the guest maps. 48 MiB fits 1080p-class widget/screenshot snapshots across the device's session slots; with the 8
 /// MiB GPU pool it stays under the hosted kernel's 64 MiB mappable-pool bound (the RAM layout below).
-pub const MEDIA_POOL_BYTES: u64 = 48 << 20;
+pub const MEDIA_POOL_BYTES: u64 = 16 << 20;
 
 /// Where the kernel was placed: the first vCPU's start.
 pub struct Placed {
@@ -330,8 +330,10 @@ impl Session {
         if let Some(why) = &early_2d {
             logi!("gpu: 2D only: {}", why);
         }
-        let pool_bytes = if config.gpu != Gpu::TwoD && early_2d.is_none() { GPU_POOL_BYTES } else { 0 };
         let media_bytes = if config.encoder != Encoder::Off { MEDIA_POOL_BYTES } else { 0 };
+        let pool_bytes = if config.gpu != Gpu::TwoD && early_2d.is_none() {
+            if config.gpu == Gpu::Venus || (config.gpu == Gpu::Auto && !kgsl && mali) { (64 << 20) - media_bytes } else { GPU_POOL_BYTES }
+        } else { 0 };
         let window = config.ram_bytes - fb_bytes - pool_bytes - media_bytes;
         // 2 MiB host pages for the RAM where this kernel allows them (fix-ram-hugepages; ramfix huge_choose): shmem THP
         // by madvise, only with the RAM held fixed (a give-back's pieces would split them).

@@ -101,6 +101,9 @@ static VKR_CBS: VkrRendererCallbacks = VkrRendererCallbacks {
 static NOTIFY_FD: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn on_retire_fence(ctx_id: u32, ring_idx: u32, fence_id: u64) {
+    if ring_idx > 0 {
+        eprintln!("oneios-venus: RETIRE_FENCE ctx={ctx_id} ring={ring_idx} fence={fence_id}");
+    }
     let fd = NOTIFY_FD.load(Ordering::Relaxed);
     if fd < 0 {
         return;
@@ -230,7 +233,7 @@ fn handle(op: u32, req: &[u8], fds: &[i32]) -> (Vec<u8>, Option<i32>) {
                 } else {
                     let ok =
                         unsafe { vkr_renderer_submit_cmd(ctx, req[12..].as_ptr() as *mut c_void, size as u32) };
-                    eprintln!("oneios-venus: SUBMIT_CMD ctx={ctx} size={size} ok={ok}");
+                    if !ok { eprintln!("oneios-venus: SUBMIT_CMD ctx={ctx} size={size} ok=false"); }
                     status = if ok { 0 } else { libc::EIO };
                 }
             }
@@ -247,6 +250,7 @@ fn handle(op: u32, req: &[u8], fds: &[i32]) -> (Vec<u8>, Option<i32>) {
                         u64_at(req, 20),
                     )
                 };
+                eprintln!("oneios-venus: SUBMIT_FENCE ctx={} ring={} fence={} ok={ok}", u32_at(req, 4), u64_at(req, 12), u64_at(req, 20));
                 status = if ok { 0 } else { libc::EIO };
             }
         }
@@ -381,7 +385,13 @@ fn serve() -> Result<(), String> {
             break;
         }
         let op = u32_at(&req, 0);
+        let t0 = std::time::Instant::now();
         let (reply, out_fd) = handle(op, &req, fds.as_slice());
+        let ms = t0.elapsed().as_millis();
+        if ms >= 50 {
+            let ctx = if req.len() >= 8 { u32_at(&req, 4) } else { 0 };
+            eprintln!("oneios-venus: SLOW op={op} ctx={ctx} len={} elapsed={ms}ms", req.len());
+        }
         let sent = send_msg(cmd_fd, &reply, out_fd).is_ok();
         if let Some(fd) = out_fd {
             unsafe { libc::close(fd) };
